@@ -153,6 +153,7 @@ def run_evaluation(
                 source,
                 chunker=retrieval_config.chunker,
                 commit=item.commit,
+                force=True,
                 allow_local=isinstance(source, Path),
             )
             indexed_repositories.add(index_key)

@@ -88,6 +88,17 @@ class Reranker:
         if not chunks or top_n == 0:
             return []
 
+        return [chunk for chunk, _ in self.rerank_with_scores(query, chunks, top_n)]
+
+    def rerank_with_scores(
+        self, query: str, chunks: Sequence[Chunk], top_n: int
+    ) -> list[tuple[Chunk, float]]:
+        """Return ranked chunks together with their cross-encoder scores."""
+        if top_n < 0:
+            raise ValueError("top_n must not be negative")
+        if not chunks or top_n == 0:
+            return []
+
         pairs = [(query, build_embedding_text(chunk)) for chunk in chunks]
         started = time.perf_counter()
         scores = _load_model(self._model_name).predict(pairs)
@@ -108,4 +119,25 @@ class Reranker:
             elapsed,
             _memory_bytes() / (1024 * 1024),
         )
-        return [chunk for _, chunk in ranked[:top_n]]
+        return [(chunk, float(scores[index])) for index, chunk in ranked[:top_n]]
+
+    @staticmethod
+    def chunk_from_result(result: dict[str, Any]) -> Chunk:
+        """Convert a vector-store result to the reranker's chunk model."""
+        metadata = result.get("metadata")
+        if not isinstance(metadata, dict):
+            raise ValueError("retrieval result is missing metadata")
+        return Chunk(
+            id=str(result["id"]),
+            file_path=str(metadata["file_path"]),
+            start_line=int(metadata["start_line"]),
+            end_line=int(metadata["end_line"]),
+            text=str(result.get("document") or ""),
+            language=metadata.get("language"),
+            chunker=metadata.get("chunker"),
+            symbol_name=metadata.get("symbol_name"),
+            symbol_type=metadata.get("symbol_type"),
+            parent_class=metadata.get("parent_class"),
+            docstring=metadata.get("docstring"),
+            context=metadata.get("context"),
+        )

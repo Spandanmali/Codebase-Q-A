@@ -155,6 +155,35 @@ class VectorStore:
             for index in range(len(result["ids"][0]))
         ]
 
+    def query_file_header(
+        self, file_path: str, *, commit: str | None = None
+    ) -> dict[str, Any] | None:
+        """Return the earliest stored chunk for a file in the selected commit."""
+        if not file_path.strip():
+            raise ValueError("file_path must not be empty")
+        collection = self._collection
+        if commit is not None and commit != self._commit:
+            collection_name = self._build_collection_name(
+                self._repo, commit, self._chunker, self._embedding_model
+            )
+            collection = self._client.get_collection(name=collection_name)
+
+        result = collection.get(
+            where={"file_path": file_path},
+            include=["documents", "metadatas"],
+        )
+        entries = [
+            (metadata["start_line"], chunk_id, document, metadata)
+            for chunk_id, document, metadata in zip(
+                result["ids"], result["documents"], result["metadatas"]
+            )
+            if isinstance(metadata.get("start_line"), int)
+        ]
+        if not entries:
+            return None
+        _, chunk_id, document, metadata = min(entries, key=lambda entry: entry[0])
+        return {"id": chunk_id, "document": document, "metadata": metadata}
+
     def query_repository(
         self,
         repo: str,
@@ -189,6 +218,7 @@ class VectorStore:
                     "document": result["documents"][0][index],
                     "metadata": result["metadatas"][0][index],
                     "distance": result["distances"][0][index],
+                    "commit": metadata.get("commit"),
                 }
                 for index in range(len(result["ids"][0]))
             )

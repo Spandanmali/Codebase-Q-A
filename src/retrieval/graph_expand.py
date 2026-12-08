@@ -39,6 +39,30 @@ def _chunk_from_graph(graph: Any, chunk_id: str) -> Chunk | None:
     return None
 
 
+def _nodes_for_chunk(graph: Any, chunk_id: str) -> set[str]:
+    """Return graph nodes that own ``chunk_id``."""
+    nodes: set[str] = set()
+    if graph.has_node(chunk_id):
+        nodes.add(chunk_id)
+    for node, attributes in graph.nodes(data=True):
+        if chunk_id in attributes.get("chunk_ids", []):
+            nodes.add(node)
+    return nodes
+
+
+def _file_nodes(graph: Any, node: str) -> set[str]:
+    """Return file nodes containing the supplied node."""
+    if graph.nodes[node].get("type") == "file":
+        return {node}
+    file_path = graph.nodes[node].get("file_path")
+    return {
+        candidate
+        for candidate, attributes in graph.nodes(data=True)
+        if attributes.get("type") == "file"
+        and attributes.get("file_path") == file_path
+    }
+
+
 def _edge_is_allowed(attributes: Mapping[str, Any], resolved_only: bool) -> bool:
     if resolved_only and attributes.get("resolved", True) is False:
         return False
@@ -56,6 +80,12 @@ def _related_nodes(graph: Any, node: str, resolved_only: bool) -> set[str]:
         if not _edge_is_allowed(attributes, resolved_only):
             continue
         related.add(target)
+    # Imports belong to the owning file node, while seeds commonly belong to
+    # function/class nodes inside that file.
+    for file_node in _file_nodes(graph, node):
+        for _, target, attributes in graph.out_edges(file_node, data=True):
+            if _edge_is_allowed(attributes, resolved_only):
+                related.add(target)
     return related
 
 
@@ -96,14 +126,7 @@ def expand(
     if depth and max_added:
         frontier: set[str] = set()
         for chunk_id in seeds_by_id:
-            if graph.has_node(chunk_id):
-                frontier.add(chunk_id)
-            else:
-                frontier.update(
-                    node
-                    for node, attributes in graph.nodes(data=True)
-                    if chunk_id in attributes.get("chunk_ids", [])
-                )
+            frontier.update(_nodes_for_chunk(graph, chunk_id))
 
         visited = set(frontier)
         for _ in range(depth):
@@ -114,7 +137,10 @@ def expand(
             frontier = next_frontier
             for node in frontier:
                 for chunk_id in graph.nodes[node].get("chunk_ids", []):
-                    if chunk_id in candidates or len(candidates) - len(seeds_by_id) >= max_added:
+                    if (
+                        chunk_id in candidates
+                        or len(candidates) - len(seeds_by_id) >= max_added
+                    ):
                         continue
                     chunk = (
                         chunk_loader(chunk_id)

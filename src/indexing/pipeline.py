@@ -64,7 +64,7 @@ def index_repo(
     force: bool = False,
     *,
     allow_local: bool = False,
-) -> dict[str, int | float]:
+) -> dict[str, int | float | str]:
     """Clone or read a repository and persist its embedded chunks.
 
     Local paths are deliberately opt-in for the CLI's fixture mode. API callers
@@ -116,6 +116,7 @@ def index_repo(
                 "skipped": 0,
                 "chunks": store.count(),
                 "time": time.perf_counter() - started_total,
+                "commit": actual_commit,
             }
 
         discover_started = time.perf_counter()
@@ -130,6 +131,7 @@ def index_repo(
                 "skipped": 0,
                 "chunks": 0,
                 "time": time.perf_counter() - started_total,
+                "commit": actual_commit,
             }
 
         stats: dict[str, int | float] = {"files": 0, "skipped": 0, "chunks": 0}
@@ -168,6 +170,7 @@ def index_repo(
         bm25_index.build(indexed_chunks)
         store.mark_indexed()
         stats["time"] = time.perf_counter() - started_total
+        stats["commit"] = actual_commit
         return stats
     finally:
         if cloned_path is not None:

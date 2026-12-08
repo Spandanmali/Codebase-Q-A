@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +47,26 @@ def _integer(values: dict[str, str], name: str, default: int) -> int:
     return value
 
 
+def _float(values: dict[str, str], name: str, default: float) -> float:
+    raw_value = _setting(values, name, str(default))
+    try:
+        value = float(raw_value)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a number, got {raw_value!r}") from error
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be a finite non-negative number, got {value}")
+    return value
+
+
+def _boolean(values: dict[str, str], name: str, default: bool) -> bool:
+    raw_value = _setting(values, name, str(default)).strip().lower()
+    if raw_value in {"true", "1", "yes", "on"}:
+        return True
+    if raw_value in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean, got {raw_value!r}")
+
+
 @dataclass(frozen=True)
 class Settings:
     """Configuration shared by the local ingestion and Q&A pipeline."""
@@ -61,6 +82,8 @@ class Settings:
     clone_timeout_seconds: int
     clone_max_size_bytes: int
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    reranker_score_threshold: float = 0.0
+    include_file_header_chunk: bool = True
 
 
 def load_settings(dotenv_path: Path | None = None) -> Settings:
@@ -88,7 +111,7 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         embedding_model=_setting(
     values, "EMBEDDING_MODEL", "nomic-embed-text"
 ),
-        generation_model=_setting(values, "GENERATION_MODEL", "google/flan-t5-small"),
+        generation_model=_setting(values, "GENERATION_MODEL", "qwen2.5-coder:7b"),
         chunk_size=_integer(values, "CHUNK_SIZE", 800),
         chunk_overlap=_integer(values, "CHUNK_OVERLAP", 120),
         data_dir=data_dir,
@@ -103,6 +126,10 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
             values,
             "RERANKER_MODEL",
             "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        ),
+        reranker_score_threshold=_float(values, "RERANKER_SCORE_THRESHOLD", 0.0),
+        include_file_header_chunk=_boolean(
+            values, "INCLUDE_FILE_HEADER_CHUNK", True
         ),
     )
     if settings.chunk_overlap >= settings.chunk_size:

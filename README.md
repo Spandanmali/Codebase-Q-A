@@ -49,6 +49,18 @@ make test
 make lint
 ```
 
+Run the Streamlit interface alongside the FastAPI server (install the optional
+UI dependency first):
+
+```text
+pip install -e ".[ui]"
+uvicorn app.api:app --app-dir src --reload
+streamlit run src/app/ui.py
+```
+
+Set `CODEBASE_QNA_API_URL` when the backend is not at its default
+`http://127.0.0.1:8000`.
+
 Run `python config.py` to print the active non-secret configuration.
 
 Index a GitHub repository with the local embedding and vector-store pipeline:

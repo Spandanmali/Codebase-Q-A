@@ -73,17 +73,22 @@ def test_run_evaluation_indexes_once_and_saves_aggregates(
         lambda source, **kwargs: index_calls.append((source, kwargs)),
     )
 
+    def fake_benchmark_loader(_directory, *, validate_repositories):
+        assert validate_repositories is False
+        return items
+
     result = run_evaluation(
         "fixed_vector",
         results_directory=tmp_path / "results",
         configs={"fixed_vector": RetrievalConfig(chunker="fixed", top_k=3)},
-        benchmark_loader=lambda _directory: items,
+        benchmark_loader=fake_benchmark_loader,
     )
 
     assert len(index_calls) == 1
     assert index_calls[0][1] == {
         "chunker": "fixed",
         "commit": COMMIT,
+        "force": True,
         "allow_local": False,
     }
     assert result["commit_hashes"] == [COMMIT]

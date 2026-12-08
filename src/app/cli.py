@@ -38,7 +38,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.command == "ask":
         response, chunks = answer(args.question, args.repo_id, args.k)
-        print(response)
+        print(response["answer"])
         for chunk in chunks:
             metadata = chunk.get("metadata") or {}
             print(

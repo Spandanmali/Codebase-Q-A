@@ -84,6 +84,8 @@ class Settings:
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     reranker_score_threshold: float = 0.0
     include_file_header_chunk: bool = True
+    generation_temperature: float = 0.0
+    generation_seed: int = 42
 
 
 def load_settings(dotenv_path: Path | None = None) -> Settings:
@@ -131,6 +133,8 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         include_file_header_chunk=_boolean(
             values, "INCLUDE_FILE_HEADER_CHUNK", True
         ),
+        generation_temperature=_float(values, "GENERATION_TEMPERATURE", 0.0),
+        generation_seed=_integer(values, "GENERATION_SEED", 42),
     )
     if settings.chunk_overlap >= settings.chunk_size:
         raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")

@@ -312,10 +312,16 @@ def answer(
     if debug_trace is not None:
         debug_trace["final_prompt_chunks"] = _trace_chunk_locations(chunks)
         debug_trace["prompt_text"] = prompt
+        debug_trace["generation_temperature"] = settings.generation_temperature
+        debug_trace["generation_seed"] = settings.generation_seed
     payload = {
         "model": settings.generation_model,
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
+        "options": {
+            "temperature": settings.generation_temperature,
+            "seed": settings.generation_seed,
+        },
     }
     response = _ollama_chat_request("http://127.0.0.1:11434", payload, 180.0)
     message = response.get("message")

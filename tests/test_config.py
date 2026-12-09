@@ -5,7 +5,11 @@ import pytest
 from config import load_settings
 
 
-def test_defaults_are_local_and_project_relative(tmp_path: Path) -> None:
+def test_defaults_are_local_and_project_relative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GENERATION_TEMPERATURE", raising=False)
+    monkeypatch.delenv("GENERATION_SEED", raising=False)
     settings = load_settings(tmp_path / "missing.env")
 
     assert settings.embedding_model == "nomic-embed-text"
@@ -13,6 +17,8 @@ def test_defaults_are_local_and_project_relative(tmp_path: Path) -> None:
     assert settings.chunk_size == 800
     assert settings.chunk_overlap == 120
     assert settings.include_file_header_chunk is True
+    assert settings.generation_temperature == 0.0
+    assert settings.generation_seed == 42
     assert settings.data_dir.name == "data"
 
 

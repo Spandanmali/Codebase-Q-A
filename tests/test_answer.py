@@ -100,6 +100,8 @@ def test_debug_trace_captures_prompt_chunks_and_raw_model_output(
             index_dir="",
             embedding_model="",
             generation_model="test-model",
+            generation_temperature=0.3,
+            generation_seed=1234,
             reranker_score_threshold=0,
             include_file_header_chunk=True,
         ),
@@ -126,6 +128,9 @@ def test_debug_trace_captures_prompt_chunks_and_raw_model_output(
     ]
     assert result["status"] == "supported"
     assert result["warnings"] == []
+    assert request_payload["options"] == {"temperature": 0.3, "seed": 1234}
+    assert trace["generation_temperature"] == 0.3
+    assert trace["generation_seed"] == 1234
     assert [chunk["id"] for chunk in trace["retrieved_chunks_before_dedup"]] == [
         "first",
         "overlap",
@@ -175,6 +180,8 @@ def test_retrieved_later_file_chunk_adds_clipped_header_without_duplicates(
             index_dir="",
             embedding_model="",
             generation_model="test-model",
+            generation_temperature=0.0,
+            generation_seed=42,
             reranker_score_threshold=0,
             include_file_header_chunk=True,
         ),
@@ -243,6 +250,8 @@ def test_header_chunk_is_skipped_when_prompt_budget_is_full(
             index_dir="",
             embedding_model="",
             generation_model="test-model",
+            generation_temperature=0.0,
+            generation_seed=42,
             reranker_score_threshold=0,
             include_file_header_chunk=True,
         ),
@@ -298,6 +307,8 @@ def test_header_setting_off_keeps_only_retrieved_chunks(
             index_dir="",
             embedding_model="",
             generation_model="test-model",
+            generation_temperature=0.0,
+            generation_seed=42,
             reranker_score_threshold=0,
             include_file_header_chunk=False,
         ),

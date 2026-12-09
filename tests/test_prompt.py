@@ -1,3 +1,5 @@
+import pytest
+
 from generation.prompt import (
     build_prompt,
     deduplicate_overlapping_chunks,
@@ -78,6 +80,38 @@ def test_repeated_markers_produce_one_citation() -> None:
     assert result["citations"][0]["file"] == "src/config.py"
 
 
+def test_marker_mid_sentence_counts_as_cited() -> None:
+    raw = "In this repository\nThe setting [2] is returned here."
+
+    result = parse_response_or_fallback(raw, _chunks())
+
+    assert result["status"] == "supported"
+    assert result["warnings"] == []
+    assert result["citations"][0]["chunk_id"] == "two"
+
+
+def test_snippet_number_form_counts_as_cited() -> None:
+    chunks = [
+        {
+            "id": f"chunk-{index}",
+            "document": "implementation",
+            "metadata": {
+                "file_path": f"src/file_{index}.py",
+                "start_line": 1,
+                "end_line": 1,
+            },
+        }
+        for index in range(1, 6)
+    ]
+    raw = "In this repository\nThe implementation is shown in snippet [5]."
+
+    result = parse_response_or_fallback(raw, chunks)
+
+    assert result["status"] == "supported"
+    assert result["warnings"] == []
+    assert result["citations"][0]["id"] == 5
+
+
 def test_unknown_marker_is_rejected_with_specific_reason() -> None:
     trace = {}
 
@@ -112,6 +146,81 @@ def test_uncited_repository_sentence_is_partially_supported() -> None:
     ]
 
 
+def test_uncited_identifier_auto_attaches_best_matching_chunk() -> None:
+    chunks = [
+        {
+            "id": "provider",
+            "document": "class WebsocketProvider: pass",
+            "metadata": {"file_path": "src/provider.py", "start_line": 1, "end_line": 1},
+        },
+        {
+            "id": "other",
+            "document": "class Provider: pass",
+            "metadata": {"file_path": "src/other.py", "start_line": 1, "end_line": 1},
+        },
+    ]
+    raw = "In this repository\n`WebsocketProvider` manages the connection."
+
+    result = parse_response_or_fallback(raw, chunks)
+
+    assert result["status"] == "supported"
+    assert result["warnings"] == []
+    assert result["citations"] == [
+        {
+            "id": 1,
+            "chunk_id": "provider",
+            "file": "src/provider.py",
+            "start": 1,
+            "end": 1,
+            "auto_attached": True,
+        }
+    ]
+
+
+def test_model_written_marker_is_not_overridden_by_identifier_match() -> None:
+    chunks = [
+        {
+            "id": "marked",
+            "document": "class Provider: pass",
+            "metadata": {"file_path": "src/provider.py", "start_line": 1, "end_line": 1},
+        },
+        {
+            "id": "matching",
+            "document": "class WebsocketProvider: pass",
+            "metadata": {"file_path": "src/websocket.py", "start_line": 1, "end_line": 1},
+        },
+    ]
+    raw = "In this repository\n`WebsocketProvider` manages the connection [1]."
+
+    result = parse_response_or_fallback(raw, chunks)
+
+    assert result["status"] == "supported"
+    assert result["citations"] == [
+        {
+            "id": 1,
+            "chunk_id": "marked",
+            "file": "src/provider.py",
+            "start": 1,
+            "end": 1,
+        }
+    ]
+
+
+def test_unmatched_uncited_sentence_keeps_warning_and_partial_status() -> None:
+    raw = (
+        "In this repository\n"
+        "The repository has an undocumented setting. "
+        "The configured value is returned [2]."
+    )
+
+    result = parse_response_or_fallback(raw, _chunks())
+
+    assert result["status"] == "partially_supported"
+    assert result["warnings"] == [
+        'Missing inline citation marker: "The repository has an undocumented setting."'
+    ]
+
+
 def test_uncited_general_background_does_not_warn() -> None:
     raw = (
         "General background\nA setting is a configurable value.\n\n"
@@ -127,7 +236,7 @@ def test_uncited_general_background_does_not_warn() -> None:
 def test_unretrieved_file_mention_warns_and_is_partially_supported() -> None:
     raw = (
         "General background\nA component is a part of an application.\n\n"
-        "In this repository\nThe editor is implemented in Editor.js [1]."
+        "In this repository\nThe editor is implemented in Editor.jsx [1]."
     )
     chunks = [
         *_chunks(),
@@ -146,8 +255,33 @@ def test_unretrieved_file_mention_warns_and_is_partially_supported() -> None:
 
     assert result["status"] == "partially_supported"
     assert result["warnings"] == [
-        "Mentioned but not found in retrieved code: `Editor.js`"
+        "Mentioned but not found in retrieved code: `Editor.jsx`"
     ]
+
+
+@pytest.mark.parametrize(
+    ("mention", "retrieved_name"),
+    [
+        ("Socket.IO", "socket.io"),
+        ("`SocketIO`", "Socket.IO"),
+    ],
+)
+def test_retrieved_name_match_ignores_case_and_punctuation(
+    mention: str, retrieved_name: str
+) -> None:
+    raw = f"In this repository\n{mention} is configured [1]."
+    chunks = [
+        {
+            "id": "socket",
+            "document": f"{retrieved_name} configuration",
+            "metadata": {"file_path": "src/socket.py", "start_line": 1, "end_line": 1},
+        }
+    ]
+
+    result = parse_response_or_fallback(raw, chunks)
+
+    assert result["status"] == "supported"
+    assert result["warnings"] == []
 
 
 def test_backticked_identifier_in_retrieved_chunks_does_not_warn() -> None:

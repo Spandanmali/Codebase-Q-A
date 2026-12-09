@@ -127,13 +127,26 @@ def _citation_chunks(response: dict[str, Any]) -> list[tuple[dict[str, Any], dic
         for chunk in chunks
         if isinstance(chunk, dict) and isinstance(chunk.get("id"), str)
     }
-    result = []
+    result: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    result_indexes: dict[str, int] = {}
     for citation in citations:
         if not isinstance(citation, dict):
             continue
         chunk = chunks_by_id.get(citation.get("chunk_id", citation.get("id")))
-        if chunk is not None:
+        if chunk is None:
+            continue
+        chunk_id = chunk["id"]
+        result_index = result_indexes.get(chunk_id)
+        if result_index is None:
+            result_indexes[chunk_id] = len(result)
             result.append((citation, chunk))
+        else:
+            existing_citation, _ = result[result_index]
+            if (
+                existing_citation.get("auto_attached") is True
+                and citation.get("auto_attached") is not True
+            ):
+                result[result_index] = (citation, chunk)
     return result
 
 
@@ -147,8 +160,15 @@ def _render_citations(response: dict[str, Any], st: Any) -> None:
         start = citation.get("start", "?")
         end = citation.get("end", start)
         marker = citation.get("marker", citation.get("id", index))
-        label = f"[{marker}] {file_path}:{start}-{end}"
+        auto_attached = citation.get("auto_attached") is True
+        label = (
+            f"{file_path}:{start}-{end}"
+            if auto_attached
+            else f"[{marker}] {file_path}:{start}-{end}"
+        )
         with st.expander(label):
+            if auto_attached:
+                st.caption("auto-attached")
             text = chunk.get("text")
             st.code(
                 text if isinstance(text, str) else "",

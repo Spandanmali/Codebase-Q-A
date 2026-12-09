@@ -309,12 +309,19 @@ def ask_question(
                     "file": chunk["file"],
                     "start": chunk["start"],
                     "end": chunk["end"],
+                    "auto_attached": bool(citation.get("auto_attached")),
                     "status": (
                         "valid" if chunk["file"] != "<unknown>" else "invalid_file"
                     ),
                 }
             )
-        cited_chunks = [chunk for chunk in safe_chunks if chunk["id"] in cited_ids]
+        cited_chunks = []
+        seen_cited_ids = set()
+        for chunk in safe_chunks:
+            chunk_id = chunk["id"]
+            if chunk_id in cited_ids and chunk_id not in seen_cited_ids:
+                cited_chunks.append(chunk)
+                seen_cited_ids.add(chunk_id)
         also_retrieved = [chunk for chunk in safe_chunks if chunk["id"] not in cited_ids]
         return {
             "answer": answer_result["answer"],

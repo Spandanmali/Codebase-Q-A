@@ -58,6 +58,7 @@ def test_question_only_returns_chunks_from_requested_repository(monkeypatch) -> 
                     "file": "README.md",
                     "start": 1,
                     "end": 1,
+                    "auto_attached": True,
                 }
             ],
         }, [
@@ -88,6 +89,7 @@ def test_question_only_returns_chunks_from_requested_repository(monkeypatch) -> 
             "file": "README.md",
             "start": 1,
             "end": 1,
+            "auto_attached": True,
             "status": "valid",
         }
     ]
@@ -96,6 +98,45 @@ def test_question_only_returns_chunks_from_requested_repository(monkeypatch) -> 
     assert all(chunk["repository"] == "owner/repo-a" for chunk in body["retrieved_chunks"])
     assert all(chunk["repository"] == "owner/repo-a" for chunk in body["also_retrieved"])
     assert "repo-b" not in response.text
+
+
+def test_ask_returns_each_cited_chunk_once_and_keeps_citation_markers(monkeypatch) -> None:
+    repo_id = "00000000-0000-0000-0000-000000000007"
+    api._repositories[repo_id] = {
+        "repository": "owner/repo",
+        "commit": "7" * 40,
+        "chunker": "ast",
+    }
+
+    def fake_answer(*_args, **_kwargs):
+        return {
+            "answer": "answer",
+            "status": "supported",
+            "warnings": [],
+            "citations": [
+                {"id": 1, "chunk_id": "same", "file": "src/a.py", "start": 1, "end": 1},
+                {"id": 2, "chunk_id": "same", "file": "src/a.py", "start": 1, "end": 1},
+            ],
+        }, [
+            {
+                "id": "same",
+                "document": "first copy",
+                "metadata": {"file_path": "src/a.py", "start_line": 1, "end_line": 1},
+            },
+            {
+                "id": "same",
+                "document": "duplicate copy",
+                "metadata": {"file_path": "src/a.py", "start_line": 1, "end_line": 1},
+            },
+        ]
+
+    monkeypatch.setattr(api, "answer", fake_answer)
+    response = client.post("/ask", json={"repo_id": repo_id, "question": "Where?"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [chunk["id"] for chunk in body["retrieved_chunks"]] == ["same"]
+    assert [citation["marker"] for citation in body["citations"]] == [1, 2]
 
 
 @pytest.mark.parametrize(

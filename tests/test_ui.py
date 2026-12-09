@@ -7,6 +7,7 @@ class FakeStreamlit:
     def __init__(self) -> None:
         self.expanders: list[tuple[str, dict[str, object]]] = []
         self.code_blocks: list[str] = []
+        self.captions: list[str] = []
 
     @contextmanager
     def expander(self, label: str, **kwargs: object):
@@ -21,6 +22,9 @@ class FakeStreamlit:
 
     def markdown(self, _text: str) -> None:
         pass
+
+    def caption(self, text: str) -> None:
+        self.captions.append(text)
 
 
 def test_ui_renders_cited_chunks_before_collapsed_also_retrieved_list() -> None:
@@ -64,3 +68,71 @@ def test_ui_renders_cited_chunks_before_collapsed_also_retrieved_list() -> None:
         ("Also retrieved (1)", {"expanded": False}),
     ]
     assert st.code_blocks == ["cited snippet", "unused snippet"]
+
+
+def test_ui_labels_auto_attached_citation() -> None:
+    response = {
+        "citations": [
+            {
+                "id": "auto",
+                "file": "src/provider.py",
+                "start": 1,
+                "end": 2,
+                "auto_attached": True,
+            }
+        ],
+        "retrieved_chunks": [
+            {
+                "id": "auto",
+                "file": "src/provider.py",
+                "start": 1,
+                "end": 2,
+                "text": "class WebsocketProvider: pass",
+            }
+        ],
+    }
+    st = FakeStreamlit()
+
+    _render_citations(response, st)
+
+    assert st.expanders == [("src/provider.py:1-2", {})]
+    assert st.captions == ["auto-attached"]
+
+
+def test_ui_deduplicates_cited_chunks_and_keeps_marker_label() -> None:
+    chunk = {
+        "id": "shared",
+        "file": "src/shared.py",
+        "start": 3,
+        "end": 4,
+        "text": "shared snippet",
+    }
+    response = {
+        "citations": [
+            {
+                "id": "shared",
+                "marker": 1,
+                "auto_attached": True,
+                "file": "src/shared.py",
+                "start": 3,
+                "end": 4,
+            },
+            {
+                "id": "shared",
+                "marker": 2,
+                "file": "src/shared.py",
+                "start": 3,
+                "end": 4,
+            },
+        ],
+        "retrieved_chunks": [chunk],
+    }
+    st = FakeStreamlit()
+
+    citation_chunks = _citation_chunks(response)
+    _render_citations(response, st)
+
+    assert len(citation_chunks) == 1
+    assert citation_chunks[0][0]["marker"] == 2
+    assert st.expanders == [("[2] src/shared.py:3-4", {})]
+    assert st.code_blocks == ["shared snippet"]

@@ -17,6 +17,9 @@ except ModuleNotFoundError:
     from ..chunking.models import Chunk
 
 
+INDEX_VERSION = 3
+
+
 class VectorStore:
     """Store and search chunks in a commit-specific Chroma collection."""
 
@@ -45,6 +48,7 @@ class VectorStore:
                 "commit": commit,
                 "chunker": chunker,
                 "embedding_model": embedding_model,
+                "index_version": INDEX_VERSION,
                 "hnsw:space": "cosine",
             },
         )
@@ -229,12 +233,22 @@ class VectorStore:
         """Return the number of stored chunks."""
         return self._collection.count()
 
-    def is_indexed(self) -> bool:
+    def is_indexed(self, bm25_path: str | Path) -> bool:
         """Return whether this repository/chunker combination completed indexing."""
-        if self._collection.metadata.get("indexed") is True:
-            return True
-        # Collections created by older versions have no completion marker.
-        return self.count() > 0
+        return (
+            self._collection.metadata.get("indexed") is True
+            and self._collection.metadata.get("index_version") == INDEX_VERSION
+            and Path(bm25_path).is_file()
+        )
+
+    def clear_indexed(self) -> None:
+        """Remove the completion marker before rebuilding this collection."""
+        metadata = {
+            key: value
+            for key, value in self._collection.metadata.items()
+            if key not in {"hnsw:space", "indexed"}
+        }
+        self._collection.modify(metadata=metadata)
 
     def mark_indexed(self) -> None:
         """Mark the collection complete after all files have been processed."""
@@ -245,6 +259,10 @@ class VectorStore:
         }
         metadata["indexed"] = True
         self._collection.modify(metadata=metadata)
+
+    def delete(self) -> None:
+        """Delete this commit-specific collection."""
+        self._client.delete_collection(self._collection_name)
 
     def delete_repo(self) -> None:
         """Delete every collection belonging to this repository."""

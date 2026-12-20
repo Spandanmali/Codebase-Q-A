@@ -30,9 +30,12 @@ def test_prompt_uses_numbered_snippets_and_requests_plain_text() -> None:
     assert "plain text, not JSON" in prompt
     assert "General background" in prompt
     assert "In this repository" in prompt
-    assert "file names and function names exactly" in prompt
-    assert "the technology involved" in prompt
-    assert "General knowledge must not carry a citation marker" in prompt
+    assert "Explicitly name the relevant retrieved file paths and symbols exactly" in prompt
+    assert "Do not mention the repository name, its files, symbols" in prompt
+    assert "Every single sentence in this section must end with an inline citation marker" in prompt
+    assert "do not add any uncited follow-up sentences" in prompt
+    assert "synthesize evidence across multiple chunks" in prompt
+    assert "Never claim a symbol, file, or behavior exists unless it explicitly appears" in prompt
     assert "citations list or line numbers" in prompt
     assert "Example:" in prompt
     assert "src/app.py" not in prompt

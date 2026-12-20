@@ -30,7 +30,7 @@ def main() -> int:
     ask_parser = subparsers.add_parser("ask", help="ask a question about an indexed repository")
     ask_parser.add_argument("repo_id")
     ask_parser.add_argument("question")
-    ask_parser.add_argument("--k", type=int, default=5)
+    ask_parser.add_argument("--k", type=int)
     graph_parser = subparsers.add_parser("graph-stats", help="print repository graph statistics")
     graph_parser.add_argument("source", help="local repository path")
     args = parser.parse_args()

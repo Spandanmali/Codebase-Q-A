@@ -86,6 +86,13 @@ class Settings:
     include_file_header_chunk: bool = True
     generation_temperature: float = 0.0
     generation_seed: int = 42
+    retrieval_candidates: int = 40
+    rerank_pool: int = 40
+    retrieval_top_k: int = 8
+    hybrid_vector_weight: float = 1.0
+    hybrid_bm25_weight: float = 0.4
+    chunk_max_lines: int = 45
+    chunk_max_tokens: int = 400
 
 
 def load_settings(dotenv_path: Path | None = None) -> Settings:
@@ -135,9 +142,26 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         ),
         generation_temperature=_float(values, "GENERATION_TEMPERATURE", 0.0),
         generation_seed=_integer(values, "GENERATION_SEED", 42),
+        retrieval_candidates=_integer(values, "RETRIEVAL_CANDIDATES", 40),
+        rerank_pool=_integer(values, "RERANK_POOL", 40),
+        retrieval_top_k=_integer(values, "RETRIEVAL_TOP_K", 8),
+        hybrid_vector_weight=_float(values, "HYBRID_VECTOR_WEIGHT", 1.0),
+        hybrid_bm25_weight=_float(values, "HYBRID_BM25_WEIGHT", 0.4),
+        chunk_max_lines=_integer(values, "CHUNK_MAX_LINES", 45),
+        chunk_max_tokens=_integer(values, "CHUNK_MAX_TOKENS", 400),
     )
     if settings.chunk_overlap >= settings.chunk_size:
         raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
+    if settings.retrieval_candidates == 0:
+        raise ValueError("RETRIEVAL_CANDIDATES must be greater than zero")
+    if settings.rerank_pool == 0:
+        raise ValueError("RERANK_POOL must be greater than zero")
+    if settings.retrieval_top_k == 0:
+        raise ValueError("RETRIEVAL_TOP_K must be greater than zero")
+    if settings.chunk_max_lines == 0:
+        raise ValueError("CHUNK_MAX_LINES must be greater than zero")
+    if settings.chunk_max_tokens == 0:
+        raise ValueError("CHUNK_MAX_TOKENS must be greater than zero")
     return settings
 
 

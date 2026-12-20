@@ -4,6 +4,7 @@ import pytest
 
 from chunking.models import Chunk
 from indexing.store import VectorStore
+from retrieval.bm25 import BM25Index
 
 
 def make_chunk(chunk_id: str, text: str = "text") -> Chunk:
@@ -112,6 +113,42 @@ def test_dimension_mismatch_is_rejected(tmp_path: Path) -> None:
         store.add_chunks([make_chunk("chunk-2")], [[1.0, 0.0, 0.0]])
     with pytest.raises(ValueError, match="dimension"):
         store.query([1.0, 0.0, 0.0], 1)
+
+
+def test_nonempty_collection_without_marker_is_incomplete(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    store.add_chunks([make_chunk("chunk-1")], [[1.0, 0.0]])
+    bm25 = BM25Index(tmp_path, "owner/repo", "commit-1", "fixed")
+    bm25.build([make_chunk("chunk-1")])
+
+    assert not store.is_indexed(bm25.path)
+
+
+def test_index_requires_marker_and_bm25_file(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    bm25 = BM25Index(tmp_path, "owner/repo", "commit-1", "fixed")
+
+    bm25.build([])
+    assert not store.is_indexed(bm25.path)
+
+    store.mark_indexed()
+    assert store.is_indexed(bm25.path)
+
+    bm25.delete()
+    assert not store.is_indexed(bm25.path)
+
+
+def test_index_requires_current_index_version(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    bm25 = BM25Index(tmp_path, "owner/repo", "commit-1", "fixed")
+    bm25.build([])
+    store.mark_indexed()
+
+    metadata = dict(store._collection.metadata)
+    metadata["index_version"] = 2
+    store._collection.modify(metadata=metadata)
+
+    assert not store.is_indexed(bm25.path)
 
 
 def test_commits_use_separate_collections(tmp_path: Path) -> None:

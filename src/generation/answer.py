@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -17,8 +18,12 @@ try:
         deduplicate_overlapping_chunks,
         parse_response_or_fallback,
     )
+    from retrieval.bm25 import BM25Index
+    from retrieval.pipeline import RetrievalPipeline
     from retrieval.rerank import Reranker
 except ModuleNotFoundError:
+    from ..retrieval.bm25 import BM25Index
+    from ..retrieval.pipeline import RetrievalPipeline
     from ..retrieval.rerank import Reranker
     from .prompt import build_prompt, deduplicate_overlapping_chunks, parse_response_or_fallback
 
@@ -35,6 +40,23 @@ class AnswerError(RuntimeError):
 
 
 ChatRequest = Callable[[str, dict[str, Any], float], dict[str, Any]]
+
+
+@lru_cache(maxsize=32)
+def _load_bm25_index(
+    index_dir: str, repo_id: str, commit: str, chunker: str
+) -> BM25Index:
+    return BM25Index(index_dir, repo_id, commit, chunker).load()
+
+
+class _RepositoryVectorStore:
+    def __init__(self, store: VectorStore, repo_id: str) -> None:
+        self._store = store
+        self._repo_id = repo_id
+
+    def query(self, vector: list[float], k: int) -> list[dict[str, Any]]:
+        return self._store.query_repository(self._repo_id, vector, k)
+
 
 _PROMPT_CONTEXT_TOKEN_BUDGET = 4096
 _CODE_FILE_SUFFIXES = {
@@ -218,7 +240,7 @@ def _ollama_chat_request(
 def answer(
     question: str,
     repo_id: str,
-    k: int = 5,
+    k: int | None = None,
     *,
     commit: str | None = None,
     chunker: str = "ast",
@@ -234,12 +256,11 @@ def answer(
         raise ValueError("question must not be empty")
     if not repo_id.strip():
         raise ValueError("repo_id must not be empty")
-    if k <= 0:
+    if k is not None and k <= 0:
         raise ValueError("k must be greater than zero")
 
     settings = load_settings()
     embedder = Embedder(settings=settings)
-    vector = embedder.embed([question])[0]
     if commit is None:
         store = VectorStore(
             settings.index_dir,
@@ -248,7 +269,7 @@ def answer(
             "all",
             settings.embedding_model,
         )
-        chunks = store.query_repository(repo_id, vector, k)
+        vector_store: Any = _RepositoryVectorStore(store, repo_id)
     else:
         store = VectorStore(
             settings.index_dir,
@@ -257,37 +278,90 @@ def answer(
             chunker,
             settings.embedding_model,
         )
-        chunks = store.query(vector, k)
+        vector_store = store
+
+    requested_flags = {
+        "vector": vector,
+        "bm25": bm25,
+        "hybrid": hybrid,
+        "rerank": rerank,
+        "graph_expansion": graph_expansion,
+    }
+    retrieval_flags = dict(requested_flags)
+    warnings: list[str] = []
+    bm25_index = None
+    if bm25:
+        if commit is None:
+            bm25_index = None
+        else:
+            try:
+                bm25_index = _load_bm25_index(
+                    str(settings.index_dir), repo_id, commit, chunker
+                )
+            except FileNotFoundError:
+                bm25_index = None
+        if bm25_index is None:
+            warnings.append("BM25 index unavailable; falling back to vector retrieval.")
+            retrieval_flags.update(vector=True, bm25=False, hybrid=False)
+
+    reranker = Reranker(settings=settings) if rerank else None
+    chunk_collection: Any | None = None
+
+    def load_chunk(chunk_id: str) -> dict[str, Any] | None:
+        nonlocal chunk_collection
+        if commit is None:
+            return None
+        if chunk_collection is None:
+            import chromadb
+
+            client = chromadb.PersistentClient(path=str(settings.index_dir))
+            collection_name = VectorStore._build_collection_name(
+                repo_id,
+                commit,
+                chunker,
+                settings.embedding_model,
+            )
+            chunk_collection = client.get_collection(collection_name)
+        result = chunk_collection.get(
+            ids=[chunk_id],
+            include=["metadatas", "documents"],
+        )
+        if not result.get("ids"):
+            return None
+        return {
+            "id": chunk_id,
+            "document": (result.get("documents") or [""])[0] or "",
+            "metadata": (result.get("metadatas") or [{}])[0] or {},
+        }
+
+    pipeline = RetrievalPipeline(
+        vector_store=vector_store,
+        embedder=embedder,
+        bm25_index=bm25_index,
+        reranker=reranker,
+        chunk_loader=load_chunk,
+        settings=settings,
+        **retrieval_flags,
+    )
+    chunks = pipeline.retrieve(question, k or settings.retrieval_top_k)
     if debug_trace is not None:
+        debug_trace["retrieval_path"] = "+".join(
+            name
+            for name in ("vector", "bm25", "hybrid", "rerank", "graph_expansion")
+            if retrieval_flags[name]
+        )
+        debug_trace["retrieval_flags"] = requested_flags
+        debug_trace["effective_retrieval_flags"] = retrieval_flags
         debug_trace["retrieved_chunks_before_dedup"] = _trace_chunk_locations(chunks)
+        debug_trace["retrieved_chunks_after_dedup"] = []
+        debug_trace["final_prompt_chunks"] = []
     if not chunks:
         return {
             "answer": "not enough information",
             "status": "supported",
-            "warnings": [],
+            "warnings": warnings,
         }, []
 
-    if settings.reranker_score_threshold > 0:
-        reranked = Reranker(settings=settings).rerank_with_scores(
-            question, [Reranker.chunk_from_result(chunk) for chunk in chunks], k
-        )
-        if not reranked or reranked[0][1] < settings.reranker_score_threshold:
-            hints = ", ".join(
-                dict.fromkeys(
-                    str((chunk.get("metadata") or {}).get("file_path", "unknown"))
-                    for chunk, _ in reranked
-                )
-            )
-            return {
-                "answer": f"not enough evidence in this repository ({hints})",
-                "status": "supported",
-                "warnings": [],
-            }, chunks
-        by_id = {chunk["id"]: chunk for chunk in chunks}
-        chunks = [by_id[ranked.id] for ranked, _ in reranked if ranked.id in by_id]
-
-    if debug_trace is not None:
-        debug_trace["retrieved_chunks_before_dedup"] = _trace_chunk_locations(chunks)
     chunks = deduplicate_overlapping_chunks(chunks)
     if debug_trace is not None:
         debug_trace["retrieved_chunks_after_dedup"] = _trace_chunk_locations(chunks)
@@ -295,7 +369,7 @@ def answer(
         return {
             "answer": "not enough information",
             "status": "supported",
-            "warnings": [],
+            "warnings": warnings,
         }, []
 
     if settings.include_file_header_chunk:
@@ -305,7 +379,7 @@ def answer(
         return {
             "answer": "not enough information",
             "status": "supported",
-            "warnings": [],
+            "warnings": warnings,
         }, []
 
     prompt = build_prompt(question, chunks)
@@ -331,6 +405,7 @@ def answer(
     if debug_trace is not None:
         debug_trace["raw_model_output"] = content
     parsed = parse_response_or_fallback(content, chunks, trace=debug_trace)
+    parsed["warnings"] = warnings + parsed.get("warnings", [])
     if debug_trace is not None:
         debug_trace["final_answer"] = parsed["answer"]
     return parsed, chunks

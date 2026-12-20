@@ -37,6 +37,8 @@ def test_run_evaluation_indexes_once_and_saves_aggregates(
         index_dir = tmp_path / "index"
         embedding_model = "embedding-model"
         generation_model = "generation-model"
+        retrieval_candidates = 40
+        rerank_pool = 30
 
     class FakeEmbedder:
         def __init__(self, *, settings) -> None:

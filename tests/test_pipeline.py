@@ -2,7 +2,9 @@ from pathlib import Path
 
 import pytest
 
+from chunking.models import Chunk
 from indexing import pipeline
+from indexing.store import VectorStore
 from retrieval.bm25 import BM25Index
 
 
@@ -84,3 +86,84 @@ def test_indexing_same_repository_twice_does_not_duplicate(
         "ast",
     ).load()
     assert bm25.search("value", 1)[0][0].startswith("ast:")
+
+
+def test_incomplete_index_is_replaced_before_reindexing(
+    tmp_path: Path, pipeline_settings: object
+) -> None:
+    (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
+    repository = str(tmp_path.resolve())
+    old_chunk = Chunk(
+        id="stale-chunk",
+        file_path="old.py",
+        start_line=1,
+        end_line=1,
+        text="stale",
+        chunker="ast",
+    )
+    incomplete_store = VectorStore(
+        pipeline_settings.index_dir, repository, "local", "ast", "test-model"
+    )
+    incomplete_store.add_chunks([old_chunk], [[1.0, 0.0]])
+
+    stats = pipeline.index_repo(tmp_path, allow_local=True)
+
+    rebuilt_store = VectorStore(
+        pipeline_settings.index_dir, repository, "local", "ast", "test-model"
+    )
+    bm25 = BM25Index(pipeline_settings.index_dir, repository, "local", "ast")
+    assert stats["chunks"] == 1
+    assert rebuilt_store.count() == 1
+    assert rebuilt_store.is_indexed(bm25.path)
+    assert bm25.load().doc_ids != ["stale-chunk"]
+
+
+def test_interrupted_index_does_not_mark_collection_complete(
+    tmp_path: Path,
+    pipeline_settings: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
+    original_add_chunks = VectorStore.add_chunks
+
+    def add_then_interrupt(store, chunks, vectors) -> None:
+        original_add_chunks(store, chunks, vectors)
+        raise RuntimeError("interrupted while storing chunks")
+
+    monkeypatch.setattr(VectorStore, "add_chunks", add_then_interrupt)
+
+    with pytest.raises(RuntimeError, match="interrupted while storing chunks"):
+        pipeline.index_repo(tmp_path, allow_local=True)
+
+    repository = str(tmp_path.resolve())
+    store = VectorStore(
+        pipeline_settings.index_dir, repository, "local", "ast", "test-model"
+    )
+    bm25 = BM25Index(pipeline_settings.index_dir, repository, "local", "ast")
+    assert store.count() == 1
+    assert not store.is_indexed(bm25.path)
+
+
+def test_chunking_failure_falls_back_without_stopping_indexing(
+    tmp_path: Path,
+    pipeline_settings: object,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    (tmp_path / "bad.py").write_text("value = 1\n", encoding="utf-8")
+    (tmp_path / "good.py").write_text("value = 2\n", encoding="utf-8")
+    original_chunk_file = pipeline.chunk_file
+
+    def fail_one_file(file_path: str, content: str, **kwargs) -> list[Chunk]:
+        if file_path == "bad.py":
+            raise RuntimeError("deliberate chunk failure")
+        return original_chunk_file(file_path, content, **kwargs)
+
+    monkeypatch.setattr(pipeline, "chunk_file", fail_one_file)
+    with caplog.at_level("WARNING"):
+        stats = pipeline.index_repo(tmp_path, allow_local=True)
+
+    assert stats["files"] == 2
+    assert stats["chunks"] == 2
+    assert stats["chunk_fallbacks"] == 1
+    assert "chunking failed for bad.py: deliberate chunk failure" in caplog.text

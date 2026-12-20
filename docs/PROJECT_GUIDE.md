@@ -56,7 +56,7 @@ flowchart TD
     OLLAMA --> STORE["indexing.store.VectorStore.add_chunks -> ChromaDB"]
     AST --> BM25["retrieval.bm25.BM25Index.build -> JSON"]
     FIXED --> BM25
-    STORE --> MARK["VectorStore.mark_indexed"]
+    STORE --> MARK["VectorStore.mark_indexed (only after BM25 JSON is written)"]
     BM25 --> MARK
     MARK --> CLEAN["index_repo cleans temporary clone"]
 
@@ -397,15 +397,18 @@ chunks, so a combined ranking can use both signals.
 
 `retrieval.hybrid.HybridRetriever.search` asks both indexes for 30 candidates
 and calls `rrf`. `retrieval.pipeline.RetrievalPipeline.retrieve` also supports
-vector, BM25, hybrid fusion, and an optional reranker. The default RRF constant
-is 60, and duplicate IDs within one ranking count once. `run_eval` uses this
-pipeline. The API forwards hybrid flags, but `generation.answer.answer` ignores
-them and continues with vector-only retrieval.
+vector, BM25, weighted hybrid fusion, and an optional reranker. The default RRF
+constant is 60, with vector and BM25 weights of 1.0 and 0.4 respectively;
+duplicate IDs within one ranking count once. The pipeline limits the fused
+candidate pool using `RERANK_POOL` (default 40). `run_eval` uses this pipeline.
+The API forwards hybrid flags, but `generation.answer.answer` ignores them and
+continues with vector-only retrieval.
 
 #### Alternatives we did not use and the trade-off
 
-The live answer path does not use a weighted blend of vector and BM25 scores;
-RRF uses ranks, which avoids directly comparing two differently scaled scores.
+The live answer path does not use weighted hybrid retrieval; the pipeline's
+weighted RRF uses list ranks rather than a weighted blend of raw vector and
+BM25 scores, which avoids directly comparing two differently scaled scores.
 A vector-only mode is implemented and is the current answer-path behavior.
 Whether another fusion method was compared is **NOT VERIFIED**.
 
@@ -998,7 +1001,7 @@ Use the qualified wording below; each point is verifiable in the named file.
    It indexes repository chunks and retrieves code context for developer questions. It is a code-search/Q&A prototype, not a runtime code analyzer.
 
 2. **Walk me through indexing.**
-   `index_repo` clones or reads a repository, calls `discover_files`, chunks files, embeds chunks, stores them in ChromaDB, and builds BM25 JSON.
+   `index_repo` clones or reads a repository, calls `discover_files`, chunks and embeds files, stores chunks in ChromaDB, and builds BM25 JSON. It marks the collection complete only after both storage steps finish; an index is accepted only when its collection marker and BM25 file both exist. Incomplete collections are replaced on the next indexing attempt.
 
 3. **Why AST chunking?**
    `chunk_python` uses Tree-sitter boundaries for Python definitions and class sections. Parse failures fall back to fixed chunks, so syntax structure is not always retained.
@@ -1046,7 +1049,7 @@ Use the qualified wording below; each point is verifiable in the named file.
     The current app config says 3B, while the diagnostic script defaults to 7B and warns about low RAM. The owner’s selection rationale and model comparison are **NOT VERIFIED**.
 
 18. **How does the API handle indexing jobs?**
-    `POST /index` returns a UUID and schedules `_run_index`; `GET /status/{job_id}` reads in-memory state. Restart recovery is not implemented.
+    `POST /index` returns a UUID and schedules `_run_index`; `GET /status/{job_id}` reads in-memory state, including an error message for failed jobs. Restart recovery is not implemented. `python scripts/delete_index.py --repo psf/requests` lists and, after confirmation, deletes all local vector and BM25 indexes for that repository.
 
 19. **What does the Streamlit UI do?**
     It starts indexing, polls status, sends questions, and renders returned chunks. Its retrieval-mode radio currently forwards flags that `answer` ignores.

@@ -9,10 +9,12 @@ from typing import Any
 
 try:
     from chunking.models import Chunk
+    from config import Settings, load_settings
     from retrieval.hybrid import rrf
 except ModuleNotFoundError:
     from ..chunking.models import Chunk
     from .hybrid import rrf
+    from ..config import Settings, load_settings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +33,7 @@ class RetrievalPipeline:
         bm25_index: Any | None = None,
         reranker: Any | None = None,
         chunk_loader: ChunkLoader | None = None,
+        settings: Settings | None = None,
         vector: bool = False,
         bm25: bool = False,
         hybrid: bool = False,
@@ -53,6 +56,7 @@ class RetrievalPipeline:
         self._bm25_index = bm25_index
         self._reranker = reranker
         self._chunk_loader = chunk_loader
+        self._settings = settings or load_settings()
         self._vector = vector
         self._bm25 = bm25
         self._hybrid = hybrid
@@ -66,7 +70,7 @@ class RetrievalPipeline:
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero")
 
-        candidate_k = max(top_k, 30) if self._hybrid else top_k
+        candidate_k = self._settings.retrieval_candidates
         vector_results: list[ChunkResult] = []
         bm25_results: list[tuple[str, float]] = []
 
@@ -87,8 +91,12 @@ class RetrievalPipeline:
                 [
                     [self._result_id(result) for result in vector_results],
                     [chunk_id for chunk_id, _ in bm25_results],
-                ]
-            )[:candidate_k]
+                ],
+                weights=[
+                    self._settings.hybrid_vector_weight,
+                    self._settings.hybrid_bm25_weight,
+                ],
+            )[: self._settings.rerank_pool]
             results = self._load_results(ids, vector_results)
             self._log_stage("hybrid", started)
         else:
@@ -96,10 +104,26 @@ class RetrievalPipeline:
 
         if self._rerank:
             started = time.perf_counter()
+            results = results[: self._settings.rerank_pool]
             chunks = [self._as_chunk(result) for result in results]
-            reranked = self._reranker.rerank(query, chunks, top_k)
+            threshold = self._settings.reranker_score_threshold
+            if threshold > 0:
+                reranked_with_scores = self._reranker.rerank_with_scores(
+                    query, chunks, self._settings.rerank_pool
+                )
+                reranked = [
+                    chunk
+                    for chunk, score in reranked_with_scores
+                    if score >= threshold
+                ]
+            else:
+                reranked = self._reranker.rerank(
+                    query, chunks, self._settings.rerank_pool
+                )
             by_id = {result["id"]: result for result in results}
-            results = [by_id[chunk.id] for chunk in reranked if chunk.id in by_id]
+            results = [
+                by_id[chunk.id] for chunk in reranked if chunk.id in by_id
+            ][:top_k]
             self._log_stage("rerank", started)
         else:
             results = results[:top_k]

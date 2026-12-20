@@ -84,6 +84,10 @@ class BM25Index:
         self._persist_dir.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
 
+    def delete(self) -> None:
+        """Delete this repository/commit/chunker-specific persisted index."""
+        self._path.unlink(missing_ok=True)
+
     def load(self) -> BM25Index:
         """Load a persisted index and reconstruct its rank_bm25 scorer."""
         if not self._path.is_file():

@@ -19,3 +19,4 @@ class Chunk:
     parent_class: str | None = None
     docstring: str | None = None
     context: str | None = None
+    context_header: str | None = None

@@ -184,6 +184,7 @@ def run_evaluation(
             bm25_index=bm25_index,
             reranker=reranker,
             chunk_loader=lambda cid: _get_chunk_dict_by_id(store, cid),
+            settings=settings,
             **flags,
         )
         retrieved_chunks = pipeline.retrieve(item.question, retrieval_config.top_k)

@@ -2,25 +2,37 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
 
-def rrf(rankings: list[list[str]], k: int = 60) -> list[str]:
+def rrf(
+    rankings: list[list[str]],
+    k: int = 60,
+    weights: Sequence[float] | None = None,
+) -> list[str]:
     """Fuse ranked chunk IDs using reciprocal rank fusion.
 
-    Each unique ID contributes ``1 / (k + rank)`` for every ranking in which
-    it appears, where ranks are one-based.  The default ``k=60`` is the
-    conventional RRF constant: it reduces the effect of any single high rank
-    while still rewarding agreement between retrievers.
+    Each unique ID contributes ``weight / (k + rank)`` for every ranking in
+    which it appears, where ranks are one-based.  When weights are omitted,
+    each ranking has weight 1.0. The default ``k=60`` is the conventional RRF
+    constant: it reduces the effect of any single high rank while still
+    rewarding agreement between retrievers.
     """
     if k <= 0:
         raise ValueError("k must be greater than zero")
+    if weights is None:
+        weights = [1.0] * len(rankings)
+    elif len(weights) != len(rankings):
+        raise ValueError("weights must contain one value per ranking")
+    if any(not math.isfinite(weight) or weight < 0 for weight in weights):
+        raise ValueError("weights must be finite and non-negative")
 
     scores: dict[str, float] = {}
     first_seen: dict[str, int] = {}
     next_seen = 0
-    for ranking in rankings:
+    for weight, ranking in zip(weights, rankings, strict=True):
         seen_in_ranking: set[str] = set()
         for rank, chunk_id in enumerate(ranking, start=1):
             if chunk_id in seen_in_ranking:
@@ -29,7 +41,9 @@ def rrf(rankings: list[list[str]], k: int = 60) -> list[str]:
             if chunk_id not in first_seen:
                 first_seen[chunk_id] = next_seen
                 next_seen += 1
-            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
+            scores[chunk_id] = (
+                scores.get(chunk_id, 0.0) + weight / (k + rank)
+            )
 
     return [
         chunk_id

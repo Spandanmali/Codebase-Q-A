@@ -27,6 +27,18 @@ except ModuleNotFoundError:  # pragma: no cover - exercised when dependency is a
 
 
 LOGGER = logging.getLogger(__name__)
+DOCUMENTATION_SCORE_PENALTY = 0.3
+
+
+def _is_documentation_path(file_path: str) -> bool:
+    normalized_path = file_path.replace("\\", "/").casefold()
+    path_parts = normalized_path.split("/")
+    filename = path_parts[-1]
+    return (
+        "docs" in path_parts
+        or filename.endswith((".md", ".rst", ".txt"))
+        or filename.startswith("changelog")
+    )
 
 
 def _memory_bytes() -> int:
@@ -108,6 +120,12 @@ class Reranker:
                 f"reranker returned {len(scores)} scores for {len(chunks)} chunks"
             )
 
+        scores = [
+            score - DOCUMENTATION_SCORE_PENALTY
+            if _is_documentation_path(chunk.file_path)
+            else score
+            for chunk, score in zip(chunks, scores, strict=True)
+        ]
         ranked = sorted(
             enumerate(chunks),
             key=lambda item: (-scores[item[0]], item[0]),

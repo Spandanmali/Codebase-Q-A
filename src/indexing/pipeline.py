@@ -104,7 +104,7 @@ def index_repo(
             settings.embedding_model,
         )
         bm25_index = BM25Index(settings.index_dir, repository, actual_commit, chunker)
-        if not force and store.is_indexed():
+        if not force and store.is_indexed(bm25_index.path):
             LOGGER.info(
                 "repository %s at %s with %s chunks is already indexed; skipping",
                 repository,
@@ -115,9 +115,22 @@ def index_repo(
                 "files": 0,
                 "skipped": 0,
                 "chunks": store.count(),
+                "chunk_fallbacks": 0,
                 "time": time.perf_counter() - started_total,
                 "commit": actual_commit,
             }
+
+        if not store.is_indexed(bm25_index.path):
+            store.delete()
+            bm25_index.delete()
+            store = VectorStore(
+                settings.index_dir,
+                repository,
+                actual_commit,
+                chunker,
+                settings.embedding_model,
+            )
+        store.clear_indexed()
 
         discover_started = time.perf_counter()
         files = discover_files(working_path)
@@ -130,40 +143,71 @@ def index_repo(
                 "files": 0,
                 "skipped": 0,
                 "chunks": 0,
+                "chunk_fallbacks": 0,
                 "time": time.perf_counter() - started_total,
                 "commit": actual_commit,
             }
 
-        stats: dict[str, int | float] = {"files": 0, "skipped": 0, "chunks": 0}
+        stats: dict[str, int | float] = {
+            "files": 0,
+            "skipped": 0,
+            "chunks": 0,
+            "chunk_fallbacks": 0,
+        }
         indexed_chunks = []
         for entry in files:
             relative_path = str(entry["path"])
             file_path = working_path / relative_path
             try:
                 content = file_path.read_text(encoding="utf-8")
-                chunk_started = time.perf_counter()
+            except (OSError, UnicodeError) as error:
+                LOGGER.exception("skipping %s: %s", relative_path, error)
+                stats["skipped"] += 1
+                continue
+
+            chunk_started = time.perf_counter()
+            try:
                 chunks = (
-                    chunk_file(relative_path, content)
+                    chunk_file(
+                        relative_path,
+                        content,
+                        chunk_max_lines=settings.chunk_max_lines,
+                        chunk_max_tokens=settings.chunk_max_tokens,
+                    )
                     if chunker == "ast"
                     else chunk_fixed(relative_path, content)
                 )
-                _log_stage(f"chunk {relative_path}", chunk_started)
-                if not chunks:
-                    stats["files"] += 1
+            except Exception as error:
+                LOGGER.warning(
+                    "chunking failed for %s: %s; falling back to fixed chunking",
+                    relative_path,
+                    error,
+                )
+                stats["chunk_fallbacks"] += 1
+                try:
+                    chunks = chunk_fixed(relative_path, content)
+                except Exception as fallback_error:
+                    LOGGER.warning(
+                        "fixed chunking failed for %s: %s; skipping file",
+                        relative_path,
+                        fallback_error,
+                    )
+                    stats["skipped"] += 1
                     continue
-
-                embed_started = time.perf_counter()
-                vectors = Embedder().embed([build_embedding_text(chunk) for chunk in chunks])
-                _log_stage(f"embed {relative_path}", embed_started)
-                store_started = time.perf_counter()
-                store.add_chunks(chunks, vectors)
-                indexed_chunks.extend(chunks)
-                _log_stage(f"store {relative_path}", store_started)
+            _log_stage(f"chunk {relative_path}", chunk_started)
+            if not chunks:
                 stats["files"] += 1
-                stats["chunks"] += len(chunks)
-            except (OSError, UnicodeError, RuntimeError, ValueError) as error:
-                LOGGER.exception("skipping %s: %s", relative_path, error)
-                stats["skipped"] += 1
+                continue
+
+            embed_started = time.perf_counter()
+            vectors = Embedder().embed([build_embedding_text(chunk) for chunk in chunks])
+            _log_stage(f"embed {relative_path}", embed_started)
+            store_started = time.perf_counter()
+            store.add_chunks(chunks, vectors)
+            indexed_chunks.extend(chunks)
+            _log_stage(f"store {relative_path}", store_started)
+            stats["files"] += 1
+            stats["chunks"] += len(chunks)
 
         if stats["files"] == 0 and stats["skipped"] > 0:
             LOGGER.info("no files could be indexed; skipped %s file(s)", stats["skipped"])

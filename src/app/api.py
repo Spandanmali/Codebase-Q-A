@@ -111,7 +111,7 @@ def _retrieval_flags(mode: str | None) -> dict[str, bool]:
     if flags is None:
         valid_modes = ", ".join(RETRIEVAL_MODES)
         raise HTTPException(
-            status_code=400,
+            status_code=422,
             detail=f"invalid X-Retrieval-Mode; valid values: {valid_modes}",
         )
     return flags
@@ -197,12 +197,20 @@ def _retrieved_chunk(chunk: dict[str, Any], repository: str, commit: str) -> dic
         and not PureWindowsPath(file_path).is_absolute()
         else "<unknown>"
     )
+    text = chunk.get("document", "")
+    context_header = metadata.get("context_header")
+    if (
+        isinstance(text, str)
+        and isinstance(context_header, str)
+        and text.startswith(f"{context_header}\n")
+    ):
+        text = text[len(context_header) + 1 :]
     return {
         "id": chunk.get("id"),
         "file": safe_file,
         "start": metadata.get("start_line"),
         "end": metadata.get("end_line"),
-        "text": chunk.get("document", ""),
+        "text": text,
         "repository": repository,
         "commit": commit,
     }

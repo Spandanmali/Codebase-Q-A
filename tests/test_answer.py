@@ -103,6 +103,9 @@ def test_debug_trace_captures_prompt_chunks_and_raw_model_output(
             generation_temperature=0.3,
             generation_seed=1234,
             reranker_score_threshold=0,
+            retrieval_candidates=40,
+            rerank_pool=40,
+            retrieval_top_k=8,
             include_file_header_chunk=True,
         ),
     )
@@ -183,6 +186,9 @@ def test_retrieved_later_file_chunk_adds_clipped_header_without_duplicates(
             generation_temperature=0.0,
             generation_seed=42,
             reranker_score_threshold=0,
+            retrieval_candidates=40,
+            rerank_pool=40,
+            retrieval_top_k=8,
             include_file_header_chunk=True,
         ),
     )
@@ -253,6 +259,9 @@ def test_header_chunk_is_skipped_when_prompt_budget_is_full(
             generation_temperature=0.0,
             generation_seed=42,
             reranker_score_threshold=0,
+            retrieval_candidates=40,
+            rerank_pool=40,
+            retrieval_top_k=8,
             include_file_header_chunk=True,
         ),
     )
@@ -310,6 +319,9 @@ def test_header_setting_off_keeps_only_retrieved_chunks(
             generation_temperature=0.0,
             generation_seed=42,
             reranker_score_threshold=0,
+            retrieval_candidates=40,
+            rerank_pool=40,
+            retrieval_top_k=8,
             include_file_header_chunk=False,
         ),
     )
@@ -328,4 +340,203 @@ def test_header_setting_off_keeps_only_retrieved_chunks(
 
     assert trace["final_prompt_chunks"] == [
         {"id": "later", "file": "src/code.py", "start": 51, "end": 110}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected_flags"),
+    [
+        (
+            {"vector": True},
+            {
+                "vector": True,
+                "bm25": False,
+                "hybrid": False,
+                "rerank": False,
+                "graph_expansion": False,
+            },
+        ),
+        (
+            {"vector": True, "bm25": True, "hybrid": True},
+            {
+                "vector": True,
+                "bm25": True,
+                "hybrid": True,
+                "rerank": False,
+                "graph_expansion": False,
+            },
+        ),
+        (
+            {"vector": True, "bm25": True, "hybrid": True, "rerank": True},
+            {
+                "vector": True,
+                "bm25": True,
+                "hybrid": True,
+                "rerank": True,
+                "graph_expansion": False,
+            },
+        ),
+        (
+            {
+                "vector": True,
+                "bm25": True,
+                "hybrid": True,
+                "rerank": True,
+                "graph_expansion": True,
+            },
+            {
+                "vector": True,
+                "bm25": True,
+                "hybrid": True,
+                "rerank": True,
+                "graph_expansion": True,
+            },
+        ),
+    ],
+)
+def test_answer_passes_retrieval_modes_to_pipeline(
+    monkeypatch: pytest.MonkeyPatch, flags: dict[str, bool], expected_flags: dict[str, bool]
+) -> None:
+    settings = SimpleNamespace(
+        index_dir="index",
+        embedding_model="test-model",
+        retrieval_top_k=8,
+        retrieval_candidates=40,
+        rerank_pool=40,
+        reranker_score_threshold=0,
+        include_file_header_chunk=False,
+        generation_model="test-model",
+        generation_temperature=0.0,
+        generation_seed=42,
+    )
+    chunks = [
+        {
+            "id": f"chunk-{index}",
+            "document": f"content {index}",
+            "metadata": {
+                "file_path": "README.md",
+                "start_line": index,
+                "end_line": index,
+            },
+        }
+        for index in range(1, 9)
+    ]
+    captured: dict[str, object] = {}
+
+    class FakePipeline:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+        def retrieve(self, _question: str, top_k: int) -> list[dict[str, object]]:
+            captured["top_k"] = top_k
+            return chunks[:top_k]
+
+    monkeypatch.setattr(answer_module, "load_settings", lambda: settings)
+    monkeypatch.setattr(answer_module, "Embedder", FakeEmbedder)
+    monkeypatch.setattr(answer_module, "VectorStore", FakeStore)
+    monkeypatch.setattr(answer_module, "RetrievalPipeline", FakePipeline)
+    monkeypatch.setattr(answer_module, "Reranker", lambda **_kwargs: object())
+    monkeypatch.setattr(
+        answer_module,
+        "_load_bm25_index",
+        lambda *_args: object(),
+    )
+    monkeypatch.setattr(
+        answer_module,
+        "_ollama_chat_request",
+        lambda *_args: {"message": {"content": "answer"}},
+    )
+    monkeypatch.setattr(
+        answer_module,
+        "parse_response_or_fallback",
+        lambda *_args, **_kwargs: {
+            "answer": "answer",
+            "status": "supported",
+            "warnings": [],
+        },
+    )
+
+    _, retrieved = answer_module.answer(
+        "question",
+        "owner/repo",
+        commit="commit",
+        vector=flags.get("vector", True),
+        bm25=flags.get("bm25", False),
+        hybrid=flags.get("hybrid", False),
+        rerank=flags.get("rerank", False),
+        graph_expansion=flags.get("graph_expansion", False),
+    )
+
+    assert {key: captured[key] for key in expected_flags} == expected_flags
+    assert captured["top_k"] == 8
+    assert len(retrieved) == 8
+
+
+def test_missing_bm25_index_falls_back_to_vector_with_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        index_dir="index",
+        embedding_model="test-model",
+        retrieval_top_k=8,
+        retrieval_candidates=40,
+        rerank_pool=40,
+        reranker_score_threshold=0,
+        include_file_header_chunk=False,
+        generation_model="test-model",
+        generation_temperature=0.0,
+        generation_seed=42,
+    )
+    chunk = {
+        "id": "vector-result",
+        "document": "content",
+        "metadata": {"file_path": "README.md", "start_line": 1, "end_line": 1},
+    }
+    captured: dict[str, object] = {}
+
+    class FakePipeline:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+        def retrieve(self, _question: str, _top_k: int) -> list[dict[str, object]]:
+            return [chunk]
+
+    monkeypatch.setattr(answer_module, "load_settings", lambda: settings)
+    monkeypatch.setattr(answer_module, "Embedder", FakeEmbedder)
+    monkeypatch.setattr(answer_module, "VectorStore", FakeStore)
+    monkeypatch.setattr(answer_module, "RetrievalPipeline", FakePipeline)
+    monkeypatch.setattr(
+        answer_module,
+        "_load_bm25_index",
+        lambda *_args: (_ for _ in ()).throw(FileNotFoundError("missing index")),
+    )
+    monkeypatch.setattr(
+        answer_module,
+        "_ollama_chat_request",
+        lambda *_args: {"message": {"content": "answer"}},
+    )
+    monkeypatch.setattr(
+        answer_module,
+        "parse_response_or_fallback",
+        lambda *_args, **_kwargs: {
+            "answer": "answer",
+            "status": "supported",
+            "warnings": [],
+        },
+    )
+
+    result, _ = answer_module.answer(
+        "question",
+        "owner/repo",
+        commit="commit",
+        vector=True,
+        bm25=True,
+        hybrid=True,
+    )
+
+    assert captured["vector"] is True
+    assert captured["bm25"] is False
+    assert captured["hybrid"] is False
+    assert result["warnings"] == [
+        "BM25 index unavailable; falling back to vector retrieval."
     ]

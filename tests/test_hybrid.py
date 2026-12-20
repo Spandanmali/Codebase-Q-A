@@ -10,6 +10,16 @@ def test_rrf_matches_hand_computed_scores() -> None:
     ]
 
 
+def test_rrf_equal_weights_match_unweighted_fusion() -> None:
+    rankings = [["alpha", "beta", "gamma"], ["beta", "gamma"]]
+
+    assert rrf(rankings, weights=[1.0, 1.0]) == rrf(rankings) == [
+        "beta",
+        "gamma",
+        "alpha",
+    ]
+
+
 def test_rrf_ignores_duplicates_and_missing_candidates() -> None:
     assert rrf([["a", "a", "b"], ["c", "b"]]) == ["b", "a", "c"]
 

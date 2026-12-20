@@ -60,3 +60,34 @@ def test_empty_chunks_do_not_load_model(monkeypatch) -> None:
     rerank_module._load_model.cache_clear()
 
     assert Reranker(model_name="test-cross-encoder").rerank("query", [], 5) == []
+
+
+def test_documentation_chunks_receive_a_reranking_penalty(monkeypatch) -> None:
+    class FakeCrossEncoder:
+        def __init__(self, _model_name: str, *, device: str) -> None:
+            assert device == "cpu"
+
+        def predict(self, _pairs: list[tuple[str, str]]) -> list[float]:
+            return [0.82, 0.75, 0.81, -0.1, -0.2]
+
+    monkeypatch.setattr(rerank_module, "CrossEncoder", FakeCrossEncoder)
+    rerank_module._load_model.cache_clear()
+    chunks = [
+        Chunk("history", "HISTORY.md", 1, 1, "release details"),
+        Chunk("source", "src/implementation.py", 1, 1, "implementation"),
+        Chunk("docs-rst", "docs/guide.rst", 1, 1, "documentation"),
+        Chunk("negative-doc", "docs/negative.txt", 1, 1, "documentation"),
+        Chunk("negative-source", "src/negative.py", 1, 1, "implementation"),
+    ]
+
+    result = Reranker(model_name="test-cross-encoder").rerank_with_scores(
+        "find implementation", chunks, top_n=5
+    )
+
+    assert [chunk.id for chunk, _ in result] == [
+        "source",
+        "history",
+        "docs-rst",
+        "negative-source",
+        "negative-doc",
+    ]

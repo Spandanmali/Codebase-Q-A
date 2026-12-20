@@ -19,6 +19,22 @@ def test_index_rejects_non_github_url() -> None:
     assert "local path" not in response.text.lower()
 
 
+def test_index_failure_is_reported_by_status(monkeypatch) -> None:
+    job_id = "00000000-0000-0000-0000-000000000008"
+
+    def fail_index(*_args, **_kwargs):
+        raise RuntimeError("embedding service unavailable")
+
+    monkeypatch.setattr(api, "index_repo", fail_index)
+    api._run_index(job_id, "https://github.com/owner/repo")
+
+    response = client.get(f"/status/{job_id}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["error"] == "embedding service unavailable"
+
+
 def test_ask_rejects_unknown_repo_id() -> None:
     response = client.post(
         "/ask",
@@ -291,5 +307,5 @@ def test_ask_rejects_unknown_retrieval_mode() -> None:
         headers={"X-Retrieval-Mode": "invalid"},
     )
 
-    assert response.status_code == 400
+    assert response.status_code == 422
     assert "vector, hybrid, hybrid+rerank, hybrid+rerank+graph" in response.json()["detail"]

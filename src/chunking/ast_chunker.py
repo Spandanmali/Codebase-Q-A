@@ -5,6 +5,8 @@ from pathlib import Path
 import tree_sitter_python
 from tree_sitter import Language, Node, Parser
 
+from config import load_settings
+
 from .fixed import chunk_fixed
 from .models import Chunk
 
@@ -19,8 +21,14 @@ class _Span:
     symbol_type: str
     parent_class: str | None = None
     docstring: str | None = None
-    split_lines: tuple[int, ...] = ()
     context: str | None = None
+
+
+@dataclass(frozen=True)
+class _Part:
+    start: int
+    end: int
+    text: str
 
 
 def _definition(node: Node) -> Node:
@@ -58,13 +66,6 @@ def _line_span(node: Node, start: int | None = None, end: int | None = None) -> 
     )
 
 
-def _statement_starts(node: Node) -> tuple[int, ...]:
-    body = node.child_by_field_name("body")
-    if not body:
-        return ()
-    return tuple(child.start_point.row + 1 for child in body.named_children)
-
-
 def _signature(node: Node, source: bytes) -> str:
     definition = _definition(node)
     body = definition.child_by_field_name("body")
@@ -87,8 +88,7 @@ def _method_span(node: Node, source: bytes, parent_class: str) -> _Span:
         "method",
         parent_class,
         _docstring(definition, source)[1] if _docstring(definition, source) else None,
-        _statement_starts(definition),
-        _signature(node, source),
+        context=_signature(node, source),
     )
 
 
@@ -106,7 +106,6 @@ def _class_spans(node: Node, source: bytes, parent_class: str | None = None) -> 
                 class_name,
                 "class",
                 parent_class=parent_class,
-                split_lines=_statement_starts(definition),
                 context=_signature(node, source),
             ),
         ]
@@ -123,8 +122,7 @@ def _class_spans(node: Node, source: bytes, parent_class: str | None = None) -> 
             "class",
             parent_class,
             docstring[1] if docstring else None,
-            _statement_starts(definition),
-            _signature(node, source),
+            context=_signature(node, source),
         )
     )
 
@@ -179,7 +177,6 @@ def _python_spans(root: Node, source: bytes, line_count: int) -> list[_Span]:
                     _name(definition, source),
                     "function",
                     docstring=docstring[1] if docstring else None,
-                    split_lines=_statement_starts(definition),
                     context=_signature(node, source),
                 )
             )
@@ -195,65 +192,128 @@ def _split_lines(
     start: int,
     end: int,
     lines: list[str],
-    boundaries: tuple[int, ...],
-) -> list[tuple[int, int]]:
-    points = sorted({start, *(line for line in boundaries if start < line <= end), end + 1})
-    parts: list[tuple[int, int]] = []
+    max_lines: int | None = None,
+    max_tokens: int = 512,
+    context_header: str | None = None,
+) -> list[_Part]:
+    parts: list[_Part] = []
     pending_start: int | None = None
     pending_end: int | None = None
-    for part_start, next_start in zip(points, points[1:]):
-        part_end = next_start - 1
-        part_text = "".join(lines[part_start - 1 : part_end])
-        if len(part_text) / 4 <= 512:
-            combined_start = pending_start if pending_start is not None else part_start
-            combined_end = part_end
-            if len("".join(lines[combined_start - 1 : combined_end])) / 4 <= 512:
-                pending_start = combined_start
-                pending_end = combined_end
+    pending_text = ""
+    header_length = len(context_header) + 1 if context_header else 0
+    max_text_length = max_tokens * 4 - header_length
+
+    def fits(text: str, part_start: int, part_end: int) -> bool:
+        if context_header:
+            text = f"{context_header}\n{text}"
+        return (
+            (max_lines is None or part_end - part_start + 1 <= max_lines)
+            and len(text) / 4 <= max_tokens
+        )
+
+    def flush_pending() -> None:
+        nonlocal pending_start, pending_end, pending_text
+        if pending_start is not None and pending_end is not None:
+            parts.append(_Part(pending_start, pending_end, pending_text))
+        pending_start = pending_end = None
+        pending_text = ""
+
+    if max_text_length <= 0:
+        raise ValueError("chunk context header exceeds CHUNK_MAX_TOKENS")
+
+    for line_number in range(start, end + 1):
+        source_line = lines[line_number - 1]
+        if pending_start is not None and pending_end is not None:
+            candidate = pending_text + source_line
+            if fits(candidate, pending_start, line_number):
+                pending_end = line_number
+                pending_text = candidate
                 continue
-            if pending_start is not None and pending_end is not None:
-                parts.append((pending_start, pending_end))
-            pending_start, pending_end = part_start, part_end
+            flush_pending()
+
+        if fits(source_line, line_number, line_number):
+            pending_start = pending_end = line_number
+            pending_text = source_line
             continue
 
-        if pending_start is not None and pending_end is not None:
-            parts.append((pending_start, pending_end))
-            pending_start = pending_end = None
-        while part_start <= part_end:
-            end_line = part_end
-            while (
-                end_line >= part_start
-                and len("".join(lines[part_start - 1 : end_line])) / 4 > 512
-            ):
-                end_line -= 1
-            if end_line < part_start:
-                end_line = part_start
-            parts.append((part_start, end_line))
-            part_start = end_line + 1
-    if pending_start is not None and pending_end is not None:
-        parts.append((pending_start, pending_end))
+        flush_pending()
+        fragment_start = 0
+        while fragment_start < len(source_line):
+            fragment_end = min(
+                fragment_start + max_text_length,
+                len(source_line),
+            )
+            fragment = source_line[fragment_start:fragment_end]
+            parts.append(_Part(line_number, line_number, fragment))
+            fragment_start = fragment_end
+
+    flush_pending()
     return parts
+
+
+def _part_context_header(chunk: Chunk, part: int, total: int) -> str:
+    symbol_name = chunk.symbol_name or "<anonymous>"
+    qualified_name = (
+        f"{chunk.parent_class}.{symbol_name}" if chunk.parent_class else symbol_name
+    )
+    return (
+        f"# {chunk.file_path} :: {qualified_name} "
+        f"(part {part} of {total})"
+    )
 
 
 def _post_process(
     chunks: list[Chunk],
     spans: list[_Span],
     lines: list[str],
+    chunk_max_lines: int,
+    chunk_max_tokens: int,
 ) -> list[Chunk]:
     result: list[Chunk] = []
     for chunk, span in zip(chunks, spans):
-        if len(chunk.text) / 4 <= 512:
+        is_function = span.symbol_type in {"function", "method"}
+        line_count = chunk.end_line - chunk.start_line + 1
+        if (
+            is_function
+            and line_count <= chunk_max_lines
+            and len(chunk.text) / 4 <= chunk_max_tokens
+        ):
             result.append(chunk)
             continue
-        parts = _split_lines(span.start, span.end, lines, span.split_lines)
-        for index, (start, end) in enumerate(parts, start=1):
+        if not is_function and len(chunk.text) / 4 <= 512:
+            result.append(chunk)
+            continue
+        header_for_limits = None
+        if is_function:
+            maximum_parts = max(1, len("".join(lines)))
+            header_for_limits = _part_context_header(
+                chunk, maximum_parts, maximum_parts
+            )
+        parts = _split_lines(
+            span.start,
+            span.end,
+            lines,
+            max_lines=chunk_max_lines if is_function else None,
+            max_tokens=chunk_max_tokens if is_function else 512,
+            context_header=header_for_limits,
+        )
+        for index, part in enumerate(parts, start=1):
+            context_header = (
+                _part_context_header(chunk, index, len(parts))
+                if is_function
+                else None
+            )
             result.append(
                 Chunk(
                     id=f"{chunk.id}:part{index}",
                     file_path=chunk.file_path,
-                    start_line=start,
-                    end_line=end,
-                    text="".join(lines[start - 1 : end]),
+                    start_line=part.start,
+                    end_line=part.end,
+                    text=(
+                        f"{context_header}\n{part.text}"
+                        if context_header
+                        else part.text
+                    ),
                     language=chunk.language,
                     chunker=chunk.chunker,
                     symbol_name=chunk.symbol_name,
@@ -261,13 +321,32 @@ def _post_process(
                     parent_class=chunk.parent_class,
                     docstring=chunk.docstring,
                     context=span.context,
+                    context_header=context_header,
                 )
             )
     return result
 
 
-def chunk_python(file_path: str | Path, content: str) -> list[Chunk]:
+def chunk_python(
+    file_path: str | Path,
+    content: str,
+    *,
+    chunk_max_lines: int | None = None,
+    chunk_max_tokens: int | None = None,
+) -> list[Chunk]:
     """Split valid Python source into non-overlapping AST-aware chunks."""
+    settings = load_settings()
+    chunk_max_lines = (
+        settings.chunk_max_lines if chunk_max_lines is None else chunk_max_lines
+    )
+    chunk_max_tokens = (
+        settings.chunk_max_tokens if chunk_max_tokens is None else chunk_max_tokens
+    )
+    if chunk_max_lines <= 0:
+        raise ValueError("chunk_max_lines must be greater than zero")
+    if chunk_max_tokens <= 0:
+        raise ValueError("chunk_max_tokens must be greater than zero")
+
     path = str(file_path)
     source = content.encode("utf-8")
     lines = content.splitlines(keepends=True)
@@ -275,13 +354,16 @@ def chunk_python(file_path: str | Path, content: str) -> list[Chunk]:
         LOGGER.warning("Python file %s is empty; using fixed chunking", path)
         return chunk_fixed(path, content)
 
-    parser = Parser(Language(tree_sitter_python.language()))
+    # Keep the native owners and source bytes alive until node traversal finishes.
+    language = Language(tree_sitter_python.language())
+    parser = Parser(language)
     tree = parser.parse(source)
-    if tree.root_node.has_error:
+    root = tree.root_node
+    if root.has_error:
         LOGGER.warning("Could not parse Python file %s; using fixed chunking", path)
         return chunk_fixed(path, content)
 
-    spans = _python_spans(tree.root_node, source, len(lines))
+    spans = _python_spans(root, source, len(lines))
     usable = [
         span
         for span in spans
@@ -308,11 +390,28 @@ def chunk_python(file_path: str | Path, content: str) -> list[Chunk]:
         for span in spans
         if any(line.strip() for line in lines[span.start - 1 : span.end])
     ]
-    return _post_process(chunks, usable, lines)
+    return _post_process(
+        chunks,
+        usable,
+        lines,
+        chunk_max_lines,
+        chunk_max_tokens,
+    )
 
 
-def chunk_file(file_path: str | Path, content: str) -> list[Chunk]:
+def chunk_file(
+    file_path: str | Path,
+    content: str,
+    *,
+    chunk_max_lines: int | None = None,
+    chunk_max_tokens: int | None = None,
+) -> list[Chunk]:
     """Use AST chunking for Python and fixed chunking for supported documents."""
     if Path(file_path).suffix.lower() == ".py":
-        return chunk_python(file_path, content)
+        return chunk_python(
+            file_path,
+            content,
+            chunk_max_lines=chunk_max_lines,
+            chunk_max_tokens=chunk_max_tokens,
+        )
     return chunk_fixed(file_path, content)

@@ -96,7 +96,7 @@ The API also returns a per-citation `valid` or `invalid_file` label. In the live
 
 ## How it works
 
-- **Chunking:** indexing uses AST-aware chunking for Python; other discovered files use fixed line windows in AST mode, and Python parser failures fall back to fixed chunking.
+- **Chunking:** indexing uses AST-aware chunking for Python; other discovered files use fixed line windows in AST mode, and Python parser failures fall back to fixed chunking. Python functions and methods within both `CHUNK_MAX_LINES` (45 by default) and `CHUNK_MAX_TOKENS` (400 estimated as characters / 4) remain whole; longer functions are split into parts at statement boundaries where possible. Each split part includes a full-path context header in indexed text, counted toward the token limit and excluded from displayed citation code; citation line ranges continue to refer to source lines.
 - **Hybrid index:** each chunk is embedded through Ollama and stored in ChromaDB; BM25 indexes chunk text separately. The live answer path queries ChromaDB only.
 - **Reranking:** the code has a local sentence-transformers CrossEncoder. The answer path runs it only when `RERANKER_SCORE_THRESHOLD` is positive; its default is zero.
 - **Graph expansion:** `graph.build.build_graph` builds a graph in the separate CLI `graph-stats` flow, and `retrieval.graph_expand.expand` can expand seeds as a helper. Indexing and the live answer flow do not build/use that graph.
@@ -135,7 +135,7 @@ There are no automated answer-quality benchmark numbers yet. The repository does
 - Only one repository has been manually tested so far; the manual sample is small and self-scored.
 - Use public GitHub repositories; the project provides no supported private-repository authentication flow.
 - Large repositories can take a long time to clone, chunk, and embed. Cloning is limited by the configured size limit (200 MiB by default); discovery also limits individual files to 500 KiB and repositories to 5,000 indexable files.
-- The sidebar's four retrieval modes are not distinct in the live Q&A flow yet; it currently always uses vector retrieval. Graph construction/expansion is separate and is not wired into `/ask`.
+- Vector, BM25, hybrid retrieval, and reranking are wired into the live Q&A flow. The graph-expansion flag is forwarded, but graph expansion is not yet implemented as a retrieval stage.
 - Supported file labels are listed above, but only Python receives AST-aware chunking in the indexing flow.
 
 ## Project structure
@@ -153,4 +153,14 @@ There are no automated answer-quality benchmark numbers yet. The repository does
 - `scripts/` - Repository utility and diagnostic scripts.
 - `results/` - Saved retrieval-metric JSON artifacts.
 - `data/` - Local indexes and generated data; created/used at runtime.
+
+After changing chunk settings or upgrading the chunk format, rebuild an existing repository index with `--force`:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.app.cli index https://github.com/psf/requests --force
+```
 - `debug/` - Request traces when `DEBUG_TRACE=1`; created at runtime.
+
+To explicitly remove every local index for a repository, run
+`python scripts/delete_index.py --repo psf/requests`. The script lists matching
+Chroma collections and BM25 files and requires confirmation before deleting them.

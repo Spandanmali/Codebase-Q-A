@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from config import load_settings
+from config import Settings, load_settings
 
 try:
     from generation.prompt import (
@@ -100,7 +100,7 @@ _CODE_FILE_SUFFIXES = {
 }
 
 
-def _trace_chunk_locations(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def trace_chunk_locations(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     locations: list[dict[str, Any]] = []
     for chunk in chunks:
         metadata = chunk.get("metadata")
@@ -237,7 +237,7 @@ def _ollama_chat_request(
     return result
 
 
-def answer(
+def retrieve_context(
     question: str,
     repo_id: str,
     k: int | None = None,
@@ -249,9 +249,9 @@ def answer(
     hybrid: bool = False,
     rerank: bool = False,
     graph_expansion: bool = False,
-    debug_trace: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Answer a question and return the answer result together with retrieved chunks."""
+    settings: Settings | None = None,
+) -> tuple[list[dict[str, Any]], list[str], dict[str, bool]]:
+    """Retrieve chunks without generating an answer."""
     if not question.strip():
         raise ValueError("question must not be empty")
     if not repo_id.strip():
@@ -259,7 +259,7 @@ def answer(
     if k is not None and k <= 0:
         raise ValueError("k must be greater than zero")
 
-    settings = load_settings()
+    settings = settings or load_settings()
     embedder = Embedder(settings=settings)
     if commit is None:
         store = VectorStore(
@@ -344,6 +344,169 @@ def answer(
         **retrieval_flags,
     )
     chunks = pipeline.retrieve(question, k or settings.retrieval_top_k)
+    return chunks, warnings, retrieval_flags
+
+
+def get_overview_context(
+    repo_id: str,
+    *,
+    commit: str,
+    chunker: str,
+    settings: Settings | None = None,
+) -> list[dict[str, Any]]:
+    """Select overview source chunks and indexed top-level paths for one collection."""
+    settings = settings or load_settings()
+    store = VectorStore(
+        settings.index_dir,
+        repo_id,
+        commit,
+        chunker,
+        settings.embedding_model,
+    )
+    indexed_chunks = store.get_chunks()
+
+    readme_chunks: list[dict[str, Any]] = []
+    dependency_chunks: list[dict[str, Any]] = []
+    for chunk in indexed_chunks:
+        metadata = chunk.get("metadata")
+        if not isinstance(metadata, dict):
+            continue
+        file_path = metadata.get("file_path")
+        if not isinstance(file_path, str):
+            continue
+        path_parts = PurePosixPath(file_path.replace("\\", "/")).parts
+        basename = path_parts[-1].casefold() if path_parts else ""
+        if basename.startswith("readme"):
+            readme_chunks.append(chunk)
+        elif basename in {"package.json", "pyproject.toml"} and (
+            len(path_parts) == 1
+            or (
+                len(path_parts) == 2
+                and path_parts[0].casefold() in {"server", "client"}
+            )
+        ):
+            dependency_chunks.append(chunk)
+
+    def file_order(chunk: dict[str, Any]) -> tuple[str, int, int, str]:
+        metadata = chunk["metadata"]
+        start_line = metadata.get("start_line")
+        end_line = metadata.get("end_line")
+        return (
+            str(metadata["file_path"]).replace("\\", "/").casefold(),
+            start_line if isinstance(start_line, int) else 0,
+            end_line if isinstance(end_line, int) else 0,
+            str(chunk.get("id", "")),
+        )
+
+    readme_chunks.sort(key=file_order)
+    dependency_chunks.sort(
+        key=lambda chunk: (
+            0 if len(PurePosixPath(chunk["metadata"]["file_path"]).parts) == 1 else 1,
+            *file_order(chunk),
+        )
+    )
+    overview_chunks = readme_chunks[:6] + dependency_chunks
+
+    paths_by_segment: dict[str, dict[str, Any]] = {}
+    for chunk in indexed_chunks:
+        metadata = chunk.get("metadata")
+        file_path = metadata.get("file_path") if isinstance(metadata, dict) else None
+        if not isinstance(file_path, str):
+            continue
+        normalized_path = file_path.replace("\\", "/")
+        path_parts = PurePosixPath(normalized_path).parts
+        if len(path_parts) > 1:
+            paths_by_segment.setdefault(path_parts[0], chunk)
+
+    for index, (segment, source_chunk) in enumerate(sorted(paths_by_segment.items())):
+        metadata = source_chunk.get("metadata")
+        source_path = metadata.get("file_path") if isinstance(metadata, dict) else None
+        if not isinstance(metadata, dict) or not isinstance(source_path, str):
+            continue
+        overview_chunks.append(
+            {
+                **source_chunk,
+                "id": f"overview-path-{index}-{source_chunk.get('id', index)}",
+                "document": (
+                    f"Indexed top-level path segment: {segment}\n"
+                    f"Example indexed path: {source_path}"
+                ),
+                "metadata": metadata,
+            }
+        )
+
+    return overview_chunks
+
+
+def answer(
+    question: str,
+    repo_id: str,
+    k: int | None = None,
+    *,
+    commit: str | None = None,
+    chunker: str = "ast",
+    vector: bool = True,
+    bm25: bool = False,
+    hybrid: bool = False,
+    rerank: bool = False,
+    graph_expansion: bool = False,
+    debug_trace: dict[str, Any] | None = None,
+    context_chunks: Sequence[dict[str, Any]] | None = None,
+    context_warnings: Sequence[str] | None = None,
+    effective_retrieval_flags: dict[str, bool] | None = None,
+    overview: bool = False,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Answer a question and return the answer result together with retrieved chunks."""
+    if not question.strip():
+        raise ValueError("question must not be empty")
+    if not repo_id.strip():
+        raise ValueError("repo_id must not be empty")
+    if k is not None and k <= 0:
+        raise ValueError("k must be greater than zero")
+
+    settings = load_settings()
+    if commit is None:
+        store = VectorStore(
+            settings.index_dir,
+            repo_id,
+            "answer",
+            "all",
+            settings.embedding_model,
+        )
+    else:
+        store = VectorStore(
+            settings.index_dir,
+            repo_id,
+            commit,
+            chunker,
+            settings.embedding_model,
+        )
+
+    requested_flags = {
+        "vector": vector,
+        "bm25": bm25,
+        "hybrid": hybrid,
+        "rerank": rerank,
+        "graph_expansion": graph_expansion,
+    }
+    retrieval_flags = dict(effective_retrieval_flags or requested_flags)
+    if context_chunks is None:
+        chunks, warnings, retrieval_flags = retrieve_context(
+            question,
+            repo_id,
+            k,
+            commit=commit,
+            chunker=chunker,
+            vector=vector,
+            bm25=bm25,
+            hybrid=hybrid,
+            rerank=rerank,
+            graph_expansion=graph_expansion,
+            settings=settings,
+        )
+    else:
+        chunks = list(context_chunks)
+        warnings = list(context_warnings or [])
     if debug_trace is not None:
         debug_trace["retrieval_path"] = "+".join(
             name
@@ -352,7 +515,7 @@ def answer(
         )
         debug_trace["retrieval_flags"] = requested_flags
         debug_trace["effective_retrieval_flags"] = retrieval_flags
-        debug_trace["retrieved_chunks_before_dedup"] = _trace_chunk_locations(chunks)
+        debug_trace["retrieved_chunks_before_dedup"] = trace_chunk_locations(chunks)
         debug_trace["retrieved_chunks_after_dedup"] = []
         debug_trace["final_prompt_chunks"] = []
     if not chunks:
@@ -364,7 +527,7 @@ def answer(
 
     chunks = deduplicate_overlapping_chunks(chunks)
     if debug_trace is not None:
-        debug_trace["retrieved_chunks_after_dedup"] = _trace_chunk_locations(chunks)
+        debug_trace["retrieved_chunks_after_dedup"] = trace_chunk_locations(chunks)
     if not chunks:
         return {
             "answer": "not enough information",
@@ -372,7 +535,7 @@ def answer(
             "warnings": warnings,
         }, []
 
-    if settings.include_file_header_chunk:
+    if settings.include_file_header_chunk and not overview:
         chunks.extend(_file_header_chunks(chunks, store, commit))
     chunks = _fit_context_token_budget(chunks)
     if not chunks:
@@ -382,9 +545,9 @@ def answer(
             "warnings": warnings,
         }, []
 
-    prompt = build_prompt(question, chunks)
+    prompt = build_prompt(question, chunks, overview=overview)
     if debug_trace is not None:
-        debug_trace["final_prompt_chunks"] = _trace_chunk_locations(chunks)
+        debug_trace["final_prompt_chunks"] = trace_chunk_locations(chunks)
         debug_trace["prompt_text"] = prompt
         debug_trace["generation_temperature"] = settings.generation_temperature
         debug_trace["generation_seed"] = settings.generation_seed
@@ -404,7 +567,12 @@ def answer(
         raise AnswerError("Ollama chat response did not contain message content.")
     if debug_trace is not None:
         debug_trace["raw_model_output"] = content
-    parsed = parse_response_or_fallback(content, chunks, trace=debug_trace)
+    parsed = parse_response_or_fallback(
+        content,
+        chunks,
+        overview=overview,
+        trace=debug_trace,
+    )
     parsed["warnings"] = warnings + parsed.get("warnings", [])
     if debug_trace is not None:
         debug_trace["final_answer"] = parsed["answer"]

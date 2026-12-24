@@ -18,11 +18,23 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 try:
-    from generation.answer import answer
+    from generation.answer import (
+        answer,
+        get_overview_context,
+        retrieve_context,
+        trace_chunk_locations,
+    )
+    from generation.router import classify_question
     from indexing.pipeline import index_repo
     from ingestion.clone import _repository_url
 except ModuleNotFoundError:
-    from ..generation.answer import answer
+    from ..generation.answer import (
+        answer,
+        get_overview_context,
+        retrieve_context,
+        trace_chunk_locations,
+    )
+    from ..generation.router import classify_question
     from ..indexing.pipeline import index_repo
     from ..ingestion.clone import _repository_url
 
@@ -52,12 +64,13 @@ RETRIEVAL_MODES: dict[str, dict[str, bool]] = {
         "rerank": True,
         "graph_expansion": False,
     },
+    # Backward-compatible API alias; graph expansion is not implemented.
     "hybrid+rerank+graph": {
         "vector": True,
         "bm25": True,
         "hybrid": True,
         "rerank": True,
-        "graph_expansion": True,
+        "graph_expansion": False,
     },
 }
 
@@ -109,10 +122,13 @@ def _retrieval_flags(mode: str | None) -> dict[str, bool]:
         return RETRIEVAL_MODES["vector"]
     flags = RETRIEVAL_MODES.get(mode)
     if flags is None:
-        valid_modes = ", ".join(RETRIEVAL_MODES)
         raise HTTPException(
             status_code=422,
-            detail=f"invalid X-Retrieval-Mode; valid values: {valid_modes}",
+            detail=(
+                "invalid X-Retrieval-Mode; valid values: "
+                "vector, hybrid, hybrid+rerank "
+                "(hybrid+rerank+graph is a backward-compatible alias for hybrid+rerank)"
+            ),
         )
     return flags
 
@@ -220,11 +236,15 @@ def _new_debug_trace(question: str, retrieval_mode: str | None) -> dict[str, Any
     return {
         "question": question,
         "retrieval_mode": retrieval_mode or "vector",
+        "route": None,
+        "best_distance": None,
+        "overview_context_chunks": [],
         "retrieved_chunks_before_dedup": [],
         "retrieved_chunks_after_dedup": [],
         "final_prompt_chunks": [],
         "prompt_text": None,
         "raw_model_output": None,
+        "rejection_reason": None,
         "validation": {
             "performed": False,
             "changed_answer": False,
@@ -258,6 +278,22 @@ def _save_debug_trace(trace: dict[str, Any] | None) -> None:
         LOGGER.exception("failed to save /ask debug trace")
 
 
+def _fixed_route_answer(route: str, repository: str) -> dict[str, Any]:
+    if route == "greeting":
+        message = (
+            f"Hi! I'm your repository assistant for {repository}. "
+            'Try asking: "What does this project do?", "Where is a feature implemented?", '
+            'or "What does a particular file do?"'
+        )
+        return {"answer": message, "status": "supported", "warnings": [], "citations": []}
+    message = (
+        f"Sorry, I can answer questions about the indexed repository {repository}, "
+        'but not unrelated topics. Try asking: "What does this project do?", '
+        '"Where is a feature implemented?", or "What does a particular file do?"'
+    )
+    return {"answer": message, "status": "off_topic", "warnings": [], "citations": []}
+
+
 @app.post("/ask")
 def ask_question(
     payload: AskRequest,
@@ -284,19 +320,95 @@ def ask_question(
         if debug_trace is not None:
             answer_kwargs["debug_trace"] = debug_trace
         try:
-            answer_result, chunks = answer(
+            route = classify_question(
                 payload.question,
-                repository_info["repository"],
-                **answer_kwargs,
+                None,
+                repository_name=repository_info["repository"],
             )
+            best_distance: float | None = None
+            if debug_trace is not None:
+                debug_trace["route"] = route
+                debug_trace["best_distance"] = best_distance
+            chunks: list[dict[str, Any]] = []
+            if route == "greeting":
+                answer_result = _fixed_route_answer(
+                    route, repository_info["repository"]
+                )
+            elif route == "overview":
+                overview_chunks = get_overview_context(
+                    repository_info["repository"],
+                    commit=repository_info["commit"],
+                    chunker=repository_info["chunker"],
+                )
+                if debug_trace is not None:
+                    debug_trace["overview_context_chunks"] = trace_chunk_locations(
+                        overview_chunks
+                    )
+                answer_result, chunks = answer(
+                    payload.question,
+                    repository_info["repository"],
+                    context_chunks=overview_chunks,
+                    context_warnings=[],
+                    overview=True,
+                    **answer_kwargs,
+                )
+            else:
+                retrieval_kwargs = {
+                    key: value
+                    for key, value in answer_kwargs.items()
+                    if key != "debug_trace"
+                }
+                retrieved_chunks, retrieval_warnings, effective_flags = retrieve_context(
+                    payload.question,
+                    repository_info["repository"],
+                    **retrieval_kwargs,
+                )
+                distances = [
+                    chunk["distance"]
+                    for chunk in retrieved_chunks
+                    if isinstance(chunk.get("distance"), (int, float))
+                ]
+                best_distance = min(distances) if distances else None
+                route = classify_question(
+                    payload.question,
+                    best_distance,
+                    repository_name=repository_info["repository"],
+                )
+                if debug_trace is not None:
+                    debug_trace["route"] = route
+                    debug_trace["best_distance"] = best_distance
+                if route == "off_topic":
+                    answer_result = _fixed_route_answer(
+                        route, repository_info["repository"]
+                    )
+                else:
+                    answer_kwargs.update(
+                        context_chunks=retrieved_chunks,
+                        context_warnings=retrieval_warnings,
+                        effective_retrieval_flags=effective_flags,
+                    )
+                    answer_result, chunks = answer(
+                        payload.question,
+                        repository_info["repository"],
+                        **answer_kwargs,
+                    )
+            if debug_trace is not None:
+                if route in {"greeting", "off_topic"}:
+                    debug_trace["retrieval_flags"] = retrieval_flags
+                    debug_trace["effective_retrieval_flags"] = retrieval_flags
+                if answer_result.get("status") == "rejected":
+                    validation = debug_trace.get("validation")
+                    if isinstance(validation, dict):
+                        reason = validation.get("reason")
+                        if isinstance(reason, str):
+                            debug_trace["rejection_reason"] = reason
+                debug_trace["final_answer"] = answer_result["answer"]
         except ValueError as error:
             raise HTTPException(status_code=400, detail=_public_error(str(error))) from error
         except Exception as error:
             LOGGER.exception("question answering failed")
             raise HTTPException(status_code=500, detail="question answering failed") from error
 
-        if debug_trace is not None:
-            debug_trace["final_answer"] = answer_result["answer"]
         safe_chunks = [
             _retrieved_chunk(chunk, repository_info["repository"], repository_info["commit"])
             for chunk in chunks
@@ -331,9 +443,36 @@ def ask_question(
                 cited_chunks.append(chunk)
                 seen_cited_ids.add(chunk_id)
         also_retrieved = [chunk for chunk in safe_chunks if chunk["id"] not in cited_ids]
+        has_valid_overview_citation = any(
+            citation["status"] == "valid" for citation in citations
+        )
+        if route == "overview":
+            if debug_trace is not None:
+                debug_trace["citation_validation"] = {
+                    "performed": True,
+                    "changed_answer": not has_valid_overview_citation,
+                    "reason": (
+                        None
+                        if has_valid_overview_citation
+                        else "overview answer has no citation mapped to a valid indexed file"
+                    ),
+                }
+            if not has_valid_overview_citation:
+                rejection_reason = (
+                    "overview answer has no citation mapped to a valid indexed file"
+                )
+                if debug_trace is not None:
+                    debug_trace["rejection_reason"] = rejection_reason
+                answer_result["answer"] = (
+                    "I couldn't build a summary from the retrieved files."
+                )
+                answer_result["status"] = "rejected"
+        if debug_trace is not None:
+            debug_trace["final_answer"] = answer_result["answer"]
         return {
             "answer": answer_result["answer"],
             "status": answer_result.get("status", "supported"),
+            "route": route,
             "warnings": answer_result.get("warnings", []),
             "citations": citations,
             "retrieved_chunks": cited_chunks,

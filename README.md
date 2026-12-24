@@ -63,21 +63,24 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev,ui]"
 ```
 
-Install the Ollama models above, make sure Ollama is running, then start the app:
+Install the Ollama models above and make sure Ollama is running.
 
-In one PowerShell window, start the backend:
+## Quick start
 
-```powershell
-$env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m uvicorn app.api:app --reload --reload-dir src --port 8000
-```
-
-In a second PowerShell window, start the UI:
+From the project root, choose one command to start the app:
 
 ```powershell
-$env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m streamlit run src/app/ui.py
+.\start.ps1
+.\start.ps1 -Trace
 ```
+
+Stop the app with:
+
+```powershell
+.\stop.ps1
+```
+
+The first two commands start the backend and UI; `-Trace` enables backend request traces. If PowerShell blocks scripts, run `powershell -ExecutionPolicy Bypass -File .\start.ps1`.
 
 Always use the project's `.venv` Python for app, test, and CLI commands. Keep both server windows open while using the UI. Restart the backend after changing `config.py`; the reload watcher is scoped to `src`.
 
@@ -121,7 +124,7 @@ File discovery recognizes these labels/extensions: Python, JavaScript, TypeScrip
 
 ## Debugging traces
 
-Set `DEBUG_TRACE=1` in the backend process to save a JSON trace for each `/ask` request. The `start.ps1` launcher already enables it. Traces are written under the project-root `debug/` directory as `ask-<uuid>.json` and may include the question, retrieved chunk locations, prompt, raw model output, and final answer. Keep them local if they contain repository content.
+Use `.\start.ps1 -Trace` to set `DEBUG_TRACE=1` in the backend process and save a JSON trace for each `/ask` request. Traces are written under the project-root `debug/` directory as `ask-<uuid>.json` and may include the question, retrieved chunk locations, prompt, raw model output, and final answer. Keep them local if they contain repository content.
 
 ## Tests
 

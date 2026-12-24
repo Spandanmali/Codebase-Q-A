@@ -18,7 +18,12 @@ RETRIEVAL_MODES = {
     "Vector": "vector",
     "Hybrid": "hybrid",
     "Hybrid + rerank": "hybrid+rerank",
-    "Hybrid + rerank + graph": "hybrid+rerank+graph",
+}
+
+RETRIEVAL_MODE_HELP = {
+    "Vector": "Dense semantic search over repository chunks.",
+    "Hybrid": "Combines vector search with BM25 keyword search.",
+    "Hybrid + rerank": "Combines hybrid search, then reranks the candidates.",
 }
 
 
@@ -199,6 +204,8 @@ def _render_also_retrieved(response: dict[str, Any], st: Any) -> None:
 
 def _render_answer_status(response: dict[str, Any], st: Any) -> None:
     status = response.get("status")
+    if response.get("route") in {"greeting", "off_topic"}:
+        return
     if isinstance(status, str):
         st.caption(f"Status: {status}")
     warnings = response.get("warnings")
@@ -255,15 +262,18 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Retrieval")
-        mode_label = st.radio(
-            "Compare retrieval mode",
-            list(RETRIEVAL_MODES),
-            index=0,
-            help=(
-                "The selected mode is sent as X-Retrieval-Mode for backend "
-                "implementations that support it."
-            ),
-        )
+        with st.expander("Advanced: retrieval mode", expanded=False):
+            mode_label = st.radio(
+                "Retrieval mode",
+                list(RETRIEVAL_MODES),
+                index=0,
+                help=(
+                    "The selected mode is sent as X-Retrieval-Mode for backend "
+                    "implementations that support it."
+                ),
+            )
+            for label, help_text in RETRIEVAL_MODE_HELP.items():
+                st.caption(f"{label}: {help_text}")
         retrieval_mode = RETRIEVAL_MODES[mode_label]
         st.divider()
         st.header("Repository")

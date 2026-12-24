@@ -1,0 +1,286 @@
+{
+  "date": "2026-12-20T17:57:49Z",
+  "settings": {
+    "index_dir": "D:\\Codebase Q&A\\data\\index",
+    "embedding_model": "nomic-embed-text",
+    "retrieval_top_k": 8,
+    "retrieval_candidates": 40,
+    "rerank_pool": 40,
+    "reranker_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "reranker_score_threshold": 0.0,
+    "hybrid_vector_weight": 1.0,
+    "hybrid_bm25_weight": 0.4
+  },
+  "commits": {
+    "Spandanmali/DevRoom": {
+      "commit": "6bd92452057b6b6d5ea9edffd28df5eb592768c1",
+      "chunker": "ast"
+    },
+    "psf/requests": {
+      "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+      "chunker": "ast"
+    }
+  },
+  "modes": {
+    "vector": {
+      "vector": true,
+      "bm25": false,
+      "hybrid": false,
+      "rerank": false,
+      "graph_expansion": false
+    },
+    "hybrid": {
+      "vector": true,
+      "bm25": true,
+      "hybrid": true,
+      "rerank": false,
+      "graph_expansion": false
+    },
+    "hybrid+rerank": {
+      "vector": true,
+      "bm25": true,
+      "hybrid": true,
+      "rerank": true,
+      "graph_expansion": false
+    }
+  },
+  "results": [
+    {
+      "number": 1,
+      "repo_id": "psf/requests",
+      "question": "Where are HTTP redirects handled in this project, and which function follows them?",
+      "expected_file": "src/requests/sessions.py",
+      "expected_text": "def resolve_redirects",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "MISS",
+          "rank": null
+        },
+        "hybrid": {
+          "status": "MISS",
+          "rank": null
+        },
+        "hybrid+rerank": {
+          "status": "MISS",
+          "rank": null
+        }
+      }
+    },
+    {
+      "number": 2,
+      "repo_id": "psf/requests",
+      "question": "How does this project handle cookies?",
+      "expected_file": "src/requests/cookies.py",
+      "expected_text": "def merge_cookies",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 1
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 5
+        },
+        "hybrid+rerank": {
+          "status": "MISS",
+          "rank": null
+        }
+      }
+    },
+    {
+      "number": 3,
+      "repo_id": "psf/requests",
+      "question": "How does this project implement HTTP basic authentication?",
+      "expected_file": "src/requests/auth.py",
+      "expected_text": "class HTTPBasicAuth",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 2
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 3
+        },
+        "hybrid+rerank": {
+          "status": "HIT",
+          "rank": 3
+        }
+      }
+    },
+    {
+      "number": 4,
+      "repo_id": "psf/requests",
+      "question": "Which Python versions does this project support?",
+      "expected_file": "pyproject.toml",
+      "expected_text": "requires-python",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "MISS",
+          "rank": null
+        },
+        "hybrid": {
+          "status": "MISS",
+          "rank": null
+        },
+        "hybrid+rerank": {
+          "status": "MISS",
+          "rank": null
+        }
+      }
+    },
+    {
+      "number": 5,
+      "repo_id": "psf/requests",
+      "question": "What does the publish workflow do?",
+      "expected_file": ".github/workflows/publish.yml",
+      "expected_text": "pypi",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 1
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 2
+        },
+        "hybrid+rerank": {
+          "status": "HIT",
+          "rank": 1
+        }
+      }
+    },
+    {
+      "number": 6,
+      "repo_id": "psf/requests",
+      "question": "What exceptions are raised when a request times out?",
+      "expected_file": "src/requests/exceptions.py",
+      "expected_text": "class Timeout",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 1
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 5
+        },
+        "hybrid+rerank": {
+          "status": "HIT",
+          "rank": 3
+        }
+      }
+    },
+    {
+      "number": 7,
+      "repo_id": "psf/requests",
+      "question": "Where is the Session class defined, and what does it do?",
+      "expected_file": "src/requests/sessions.py",
+      "expected_text": "class Session",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 2
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 2
+        },
+        "hybrid+rerank": {
+          "status": "HIT",
+          "rank": 1
+        }
+      }
+    },
+    {
+      "number": 8,
+      "repo_id": "Spandanmali/DevRoom",
+      "question": "Where is the Monaco editor connected to the Yjs document?",
+      "expected_file": "client/src/components/Editor.jsx",
+      "expected_text": "MonacoBinding",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 1
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 1
+        },
+        "hybrid+rerank": {
+          "status": "HIT",
+          "rank": 1
+        }
+      }
+    },
+    {
+      "number": 9,
+      "repo_id": "Spandanmali/DevRoom",
+      "question": "How is a new room created, on the server side?",
+      "expected_file": "server/routes/rooms.js",
+      "expected_text": "router.post",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 5
+        },
+        "hybrid": {
+          "status": "HIT",
+          "rank": 3
+        },
+        "hybrid+rerank": {
+          "status": "HIT",
+          "rank": 2
+        }
+      }
+    },
+    {
+      "number": 10,
+      "repo_id": "Spandanmali/DevRoom",
+      "question": "Which library keeps the code editor in sync between users in real time, and where is it set up?",
+      "expected_file": "client/src/components/Editor.jsx",
+      "expected_text": "WebsocketProvider",
+      "target_text_in_index": true,
+      "modes": {
+        "vector": {
+          "status": "HIT",
+          "rank": 8
+        },
+        "hybrid": {
+          "status": "MISS",
+          "rank": null
+        },
+        "hybrid+rerank": {
+          "status": "MISS",
+          "rank": null
+        }
+      }
+    }
+  ],
+  "summary": {
+    "vector": {
+      "hits": 8,
+      "total": 10,
+      "average_rank_of_hits": 2.625
+    },
+    "hybrid": {
+      "hits": 7,
+      "total": 10,
+      "average_rank_of_hits": 3
+    },
+    "hybrid+rerank": {
+      "hits": 6,
+      "total": 10,
+      "average_rank_of_hits": 1.8333333333333333
+    }
+  }
+}

@@ -159,6 +159,18 @@ class VectorStore:
             for index in range(len(result["ids"][0]))
         ]
 
+    def get_chunks(self) -> list[dict[str, Any]]:
+        """Return every stored chunk in this commit-specific collection."""
+        result = self._collection.get(include=["documents", "metadatas"])
+        return [
+            {
+                "id": result["ids"][index],
+                "document": result["documents"][index],
+                "metadata": result["metadatas"][index],
+            }
+            for index in range(len(result["ids"]))
+        ]
+
     def query_file_header(
         self, file_path: str, *, commit: str | None = None
     ) -> dict[str, Any] | None:

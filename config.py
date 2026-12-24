@@ -91,6 +91,7 @@ class Settings:
     retrieval_top_k: int = 8
     hybrid_vector_weight: float = 1.0
     hybrid_bm25_weight: float = 0.4
+    off_topic_distance: float = 0.50
     chunk_max_lines: int = 45
     chunk_max_tokens: int = 400
 
@@ -147,6 +148,7 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         retrieval_top_k=_integer(values, "RETRIEVAL_TOP_K", 8),
         hybrid_vector_weight=_float(values, "HYBRID_VECTOR_WEIGHT", 1.0),
         hybrid_bm25_weight=_float(values, "HYBRID_BM25_WEIGHT", 0.4),
+        off_topic_distance=_float(values, "OFF_TOPIC_DISTANCE", 0.50),
         chunk_max_lines=_integer(values, "CHUNK_MAX_LINES", 45),
         chunk_max_tokens=_integer(values, "CHUNK_MAX_TOKENS", 400),
     )

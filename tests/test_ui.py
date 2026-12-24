@@ -1,6 +1,23 @@
 from contextlib import contextmanager
 
-from app.ui import _citation_chunks, _render_also_retrieved, _render_citations
+from app.ui import (
+    RETRIEVAL_MODES,
+    RETRIEVAL_MODE_HELP,
+    _citation_chunks,
+    _render_also_retrieved,
+    _render_answer_status,
+    _render_citations,
+)
+
+
+def test_retrieval_mode_options_default_to_vector_without_graph_option() -> None:
+    assert RETRIEVAL_MODES == {
+        "Vector": "vector",
+        "Hybrid": "hybrid",
+        "Hybrid + rerank": "hybrid+rerank",
+    }
+    assert RETRIEVAL_MODES[list(RETRIEVAL_MODES)[0]] == "vector"
+    assert set(RETRIEVAL_MODE_HELP) == set(RETRIEVAL_MODES)
 
 
 class FakeStreamlit:
@@ -136,3 +153,12 @@ def test_ui_deduplicates_cited_chunks_and_keeps_marker_label() -> None:
     assert citation_chunks[0][0]["marker"] == 2
     assert st.expanders == [("[2] src/shared.py:3-4", {})]
     assert st.code_blocks == ["shared snippet"]
+
+
+def test_greeting_and_off_topic_do_not_show_status_warnings() -> None:
+    st = FakeStreamlit()
+
+    _render_answer_status({"status": "supported", "route": "greeting"}, st)
+    _render_answer_status({"status": "off_topic", "route": "off_topic"}, st)
+
+    assert st.captions == []

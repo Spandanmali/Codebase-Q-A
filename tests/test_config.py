@@ -17,6 +17,7 @@ def test_defaults_are_local_and_project_relative(
     monkeypatch.delenv("HYBRID_BM25_WEIGHT", raising=False)
     monkeypatch.delenv("CHUNK_MAX_LINES", raising=False)
     monkeypatch.delenv("CHUNK_MAX_TOKENS", raising=False)
+    monkeypatch.delenv("OFF_TOPIC_DISTANCE", raising=False)
     settings = load_settings(tmp_path / "missing.env")
 
     assert settings.embedding_model == "nomic-embed-text"
@@ -33,6 +34,7 @@ def test_defaults_are_local_and_project_relative(
     assert settings.hybrid_bm25_weight == 0.4
     assert settings.chunk_max_lines == 45
     assert settings.chunk_max_tokens == 400
+    assert settings.off_topic_distance == 0.50
     assert settings.data_dir.name == "data"
 
 
@@ -92,6 +94,16 @@ def test_chunk_settings_are_loaded_from_environment(
 
     assert settings.chunk_max_lines == 80
     assert settings.chunk_max_tokens == 550
+
+
+def test_off_topic_distance_is_loaded_from_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OFF_TOPIC_DISTANCE", "0.91")
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.off_topic_distance == 0.91
 
 
 def test_chunk_max_lines_must_be_positive(

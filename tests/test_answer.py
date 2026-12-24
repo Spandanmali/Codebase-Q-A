@@ -43,6 +43,112 @@ def test_empty_retrieval_does_not_call_llm(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
 
+def test_overview_context_uses_readme_dependencies_and_indexed_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chunks = [
+        {
+            "id": f"readme-{line}",
+            "document": f"README content {line}",
+            "metadata": {
+                "file_path": "README.md",
+                "language": "markdown",
+                "start_line": line,
+                "end_line": line,
+            },
+        }
+        for line in (7, 1, 6, 2, 5, 3, 4)
+    ] + [
+        {
+            "id": "pyproject",
+            "document": "project dependencies",
+            "metadata": {
+                "file_path": "pyproject.toml",
+                "language": "toml",
+                "start_line": 1,
+                "end_line": 4,
+            },
+        },
+        {
+            "id": "client-package",
+            "document": "client dependencies",
+            "metadata": {
+                "file_path": "client/package.json",
+                "language": "json",
+                "start_line": 1,
+                "end_line": 3,
+            },
+        },
+        {
+            "id": "server-pyproject",
+            "document": "server dependencies",
+            "metadata": {
+                "file_path": "server/pyproject.toml",
+                "language": "toml",
+                "start_line": 1,
+                "end_line": 3,
+            },
+        },
+        {
+            "id": "nested-package",
+            "document": "nested dependencies",
+            "metadata": {
+                "file_path": "src/nested/package.json",
+                "language": "json",
+                "start_line": 1,
+                "end_line": 3,
+            },
+        },
+        {
+            "id": "source",
+            "document": "implementation details",
+            "metadata": {
+                "file_path": "src/app.py",
+                "language": "python",
+                "start_line": 1,
+                "end_line": 3,
+            },
+        },
+        {
+            "id": "unrelated",
+            "document": "unrelated source details",
+            "metadata": {
+                "file_path": "src/other.py",
+                "language": "python",
+                "start_line": 1,
+                "end_line": 2,
+            },
+        },
+    ]
+
+    class OverviewStore:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def get_chunks(self) -> list[dict[str, object]]:
+            return chunks
+
+    monkeypatch.setattr(answer_module, "VectorStore", OverviewStore)
+
+    context = answer_module.get_overview_context(
+        "owner/repo", commit="commit", chunker="ast"
+    )
+
+    selected_ids = [chunk["id"] for chunk in context]
+    assert selected_ids[:6] == [f"readme-{line}" for line in (1, 2, 3, 4, 5, 6)]
+    assert selected_ids[6:9] == ["pyproject", "client-package", "server-pyproject"]
+    assert "readme-7" not in selected_ids
+    assert "nested-package" not in selected_ids
+    assert "unrelated" not in selected_ids
+    path_context = [
+        chunk["document"]
+        for chunk in context
+        if str(chunk["id"]).startswith("overview-path-")
+    ]
+    assert any("Indexed top-level path segment: src" in text for text in path_context)
+    assert all("unrelated source details" not in str(chunk["document"]) for chunk in context)
+
+
 def test_llm_failure_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     class StoreWithChunk(FakeStore):
         def query_repository(

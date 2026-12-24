@@ -43,6 +43,167 @@ def test_empty_retrieval_does_not_call_llm(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
 
+def test_short_chunks_keep_top_three_or_question_code_tokens() -> None:
+    chunks = [
+        {
+            "id": "matching",
+            "document": "def resolve_redirects(): pass",
+            "metadata": {"file_path": "src/sessions.py", "start_line": 1, "end_line": 2},
+        },
+        {
+            "id": "short",
+            "document": "unrelated helper",
+            "metadata": {"file_path": "src/helper.py", "start_line": 1, "end_line": 3},
+        },
+        {
+            "id": "long",
+            "document": "four lines\nof source\nwith a value\nreturned",
+            "metadata": {"file_path": "src/other.py", "start_line": 1, "end_line": 4},
+        },
+    ]
+
+    kept = answer_module._filter_short_context_chunks(
+        chunks, "Where is resolve_redirects?", 4
+    )
+
+    assert [chunk["id"] for chunk in kept] == ["matching", "short", "long"]
+
+
+def test_two_line_chunk_at_rank_two_is_kept() -> None:
+    chunks = [
+        {
+            "id": "rank-1",
+            "document": "first",
+            "metadata": {"file_path": "src/first.py", "start_line": 1, "end_line": 5},
+        },
+        {
+            "id": "rank-2",
+            "document": "second",
+            "metadata": {"file_path": "src/second.py", "start_line": 1, "end_line": 2},
+        },
+    ]
+
+    kept = answer_module._filter_short_context_chunks(chunks, "What is this?", 4)
+
+    assert [chunk["id"] for chunk in kept] == ["rank-1", "rank-2"]
+
+
+def test_two_line_chunk_at_rank_six_is_dropped() -> None:
+    chunks = [
+        {
+            "id": f"rank-{rank}",
+            "document": f"chunk {rank}",
+            "metadata": {
+                "file_path": f"src/file{rank}.py",
+                "start_line": 1,
+                "end_line": 5 if rank != 6 else 2,
+            },
+        }
+        for rank in range(1, 7)
+    ]
+
+    kept = answer_module._filter_short_context_chunks(chunks, "What is this?", 4)
+
+    assert [chunk["id"] for chunk in kept] == [
+        "rank-1",
+        "rank-2",
+        "rank-3",
+        "rank-4",
+        "rank-5",
+    ]
+
+
+def test_source_preference_keeps_rank_and_caps_test_documentation_chunks() -> None:
+    chunks = [
+        {
+            "id": "test-a",
+            "document": "test",
+            "metadata": {"file_path": "tests/test_a.py", "start_line": 1, "end_line": 4},
+        },
+        {
+            "id": "source-a",
+            "document": "source",
+            "metadata": {"file_path": "src/a.py", "start_line": 1, "end_line": 4},
+        },
+        {
+            "id": "readme",
+            "document": "docs",
+            "metadata": {"file_path": "README.md", "start_line": 1, "end_line": 4},
+        },
+        {
+            "id": "source-b",
+            "document": "source",
+            "metadata": {"file_path": "src/b.py", "start_line": 1, "end_line": 4},
+        },
+        {
+            "id": "test-b",
+            "document": "test",
+            "metadata": {"file_path": "tests/test_b.py", "start_line": 1, "end_line": 4},
+        },
+        {
+            "id": "test-c",
+            "document": "test",
+            "metadata": {"file_path": "tests/test_c.py", "start_line": 1, "end_line": 4},
+        },
+    ]
+
+    ordered = answer_module._prefer_source_context(chunks, "How does it work?", True)
+    exempt = answer_module._prefer_source_context(chunks, "How do tests work?", True)
+
+    assert [chunk["id"] for chunk in ordered] == [
+        "source-a",
+        "source-b",
+        "test-a",
+        "readme",
+    ]
+    assert [chunk["id"] for chunk in exempt] == [chunk["id"] for chunk in chunks]
+
+
+def test_answer_normalizes_snippet_number_citations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        index_dir="",
+        embedding_model="",
+        generation_model="test-model",
+        generation_temperature=0.0,
+        generation_seed=42,
+        include_file_header_chunk=False,
+        context_min_chunk_lines=4,
+        source_preference=False,
+        answer_constraints=True,
+        normalize_snippet_citations=True,
+        require_validated_citations=True,
+    )
+    chunk = {
+        "id": "target",
+        "document": "def resolve_redirects():\n    return []\n",
+        "metadata": {"file_path": "src/sessions.py", "start_line": 1, "end_line": 4},
+    }
+    monkeypatch.setattr(answer_module, "load_settings", lambda: settings)
+    monkeypatch.setattr(answer_module, "VectorStore", FakeStore)
+    monkeypatch.setattr(
+        answer_module,
+        "_ollama_chat_request",
+        lambda *_args: {
+            "message": {
+                "content": (
+                    "In this repository\n`resolve_redirects` follows redirects in snippet [1]."
+                )
+            }
+        },
+    )
+
+    result, _ = answer_module.answer(
+        "Where is resolve_redirects?",
+        "repo",
+        context_chunks=[chunk],
+    )
+
+    assert result["answer"].endswith("follows redirects in [1].")
+    assert result["status"] == "supported"
+
+
 def test_overview_context_uses_readme_dependencies_and_indexed_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -157,7 +318,7 @@ def test_llm_failure_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
             return [
                 {
                     "document": "value = 1",
-                    "metadata": {"file_path": "config.py", "start_line": 1, "end_line": 1},
+                    "metadata": {"file_path": "config.py", "start_line": 1, "end_line": 4},
                 }
             ]
 
@@ -180,12 +341,12 @@ def test_debug_trace_captures_prompt_chunks_and_raw_model_output(
         {
             "id": "first",
             "document": "value = 1",
-            "metadata": {"file_path": "config.py", "start_line": 1, "end_line": 2},
+            "metadata": {"file_path": "config.py", "start_line": 1, "end_line": 4},
         },
         {
             "id": "overlap",
             "document": "value = 2",
-            "metadata": {"file_path": "config.py", "start_line": 2, "end_line": 3},
+            "metadata": {"file_path": "config.py", "start_line": 4, "end_line": 7},
         },
     ]
 
@@ -216,8 +377,11 @@ def test_debug_trace_captures_prompt_chunks_and_raw_model_output(
         ),
     )
 
-    def fake_chat(_host: str, payload: dict[str, object], _timeout: float) -> dict[str, object]:
+    def fake_chat(
+        _host: str, payload: dict[str, object], timeout: float
+    ) -> dict[str, object]:
         request_payload.update(payload)
+        request_payload["timeout"] = timeout
         return {"message": {"content": raw_output}}
 
     monkeypatch.setattr(answer_module, "_ollama_chat_request", fake_chat)
@@ -232,19 +396,23 @@ def test_debug_trace_captures_prompt_chunks_and_raw_model_output(
             "chunk_id": "first",
             "file": "config.py",
             "start": 1,
-            "end": 2,
+            "end": 4,
         }
     ]
     assert result["status"] == "supported"
     assert result["warnings"] == []
     assert request_payload["options"] == {"temperature": 0.3, "seed": 1234}
+    assert request_payload["timeout"] == 180.0
     assert trace["generation_temperature"] == 0.3
     assert trace["generation_seed"] == 1234
     assert [chunk["id"] for chunk in trace["retrieved_chunks_before_dedup"]] == [
         "first",
         "overlap",
     ]
-    assert [chunk["id"] for chunk in trace["retrieved_chunks_after_dedup"]] == ["first"]
+    assert [chunk["id"] for chunk in trace["retrieved_chunks_after_dedup"]] == [
+        "first",
+        "overlap",
+    ]
     assert trace["final_prompt_chunks"] == trace["retrieved_chunks_after_dedup"]
     assert trace["prompt_text"] == request_payload["messages"][0]["content"]
     assert trace["raw_model_output"] == raw_output
@@ -520,9 +688,9 @@ def test_answer_passes_retrieval_modes_to_pipeline(
             "id": f"chunk-{index}",
             "document": f"content {index}",
             "metadata": {
-                "file_path": "README.md",
+                "file_path": f"src/chunk_{index}.py",
                 "start_line": index,
-                "end_line": index,
+                "end_line": index + 3,
             },
         }
         for index in range(1, 9)
@@ -596,7 +764,7 @@ def test_missing_bm25_index_falls_back_to_vector_with_warning(
     chunk = {
         "id": "vector-result",
         "document": "content",
-        "metadata": {"file_path": "README.md", "start_line": 1, "end_line": 1},
+        "metadata": {"file_path": "src/vector.py", "start_line": 1, "end_line": 4},
     }
     captured: dict[str, object] = {}
 

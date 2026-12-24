@@ -1,0 +1,287 @@
+{
+  "date": "2026-12-24T11:20:02Z",
+  "retrieval_mode": "vector",
+  "generation_model": "qwen2.5-coder:3b",
+  "generation_temperature": 0.0,
+  "commits": {
+    "Spandanmali/DevRoom": {
+      "commit": "6bd92452057b6b6d5ea9edffd28df5eb592768c1",
+      "chunker": "ast"
+    },
+    "pallets/click": {
+      "commit": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+      "chunker": "ast"
+    },
+    "psf/requests": {
+      "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+      "chunker": "ast"
+    }
+  },
+  "results": [
+    {
+      "number": 1,
+      "repo_id": "psf/requests",
+      "question": "Where are HTTP redirects handled in this project, and which function follows them?",
+      "expected_file": "src/requests/sessions.py",
+      "expected_text": "def resolve_redirects",
+      "target_is_indexed": true,
+      "source_hit": false,
+      "noise_count": 0,
+      "uncited_warnings": 0,
+      "status": "supported",
+      "answer_status": "supported",
+      "snippet_leak": false,
+      "answer_length_words": 85,
+      "auto_score": 6,
+      "answer": "General background\nHTTP redirects are handled in the `requests` library by the `Session` class, which manages and persists settings across requests. The `Session` class has methods to handle redirects, such as `resolve_redirects` and `handle_redirect`.\n\nIn this repository\nThe retrieved implementation returns the configured value [1]. The `Session` class has a method `resolve_redirects` that processes redirects and a method `handle_redirect` that resets the `num_401_calls` counter on redirects. The `get_redirect_target` method is used to retrieve the redirect URI or `None` if the response is not a redirect.",
+      "citations": [
+        {
+          "file": "src/requests/models.py",
+          "start_line": 876,
+          "end_line": 881
+        },
+        {
+          "file": "src/requests/sessions.py",
+          "start_line": 134,
+          "end_line": 152
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "number": 2,
+      "repo_id": "psf/requests",
+      "question": "How does this project handle cookies?",
+      "expected_file": "src/requests/cookies.py",
+      "expected_text": "def merge_cookies",
+      "target_is_indexed": true,
+      "source_hit": false,
+      "noise_count": 0,
+      "uncited_warnings": 1,
+      "status": "partially_supported",
+      "answer_status": "partially_supported",
+      "snippet_leak": false,
+      "answer_length_words": 51,
+      "auto_score": 5,
+      "answer": "General background\nCookies are small pieces of data sent from a website and stored in a user's web browser. They are used to remember user preferences, login sessions, and other information across multiple visits to a website.\n\nIn this repository\nThe retrieved implementation does not show how this project handles cookies.",
+      "citations": [],
+      "warnings": [
+        "Missing inline citation marker: \"The retrieved implementation does not show how this project handles cookies.\""
+      ]
+    },
+    {
+      "number": 3,
+      "repo_id": "psf/requests",
+      "question": "How does this project implement HTTP basic authentication?",
+      "expected_file": "src/requests/auth.py",
+      "expected_text": "class HTTPBasicAuth",
+      "target_is_indexed": true,
+      "source_hit": false,
+      "noise_count": 1,
+      "uncited_warnings": 0,
+      "status": "supported",
+      "answer_status": "supported",
+      "snippet_leak": false,
+      "answer_length_words": 42,
+      "auto_score": 5,
+      "answer": "General background\nHTTP Basic Authentication is a simple form of HTTP authentication where the credentials are sent in the request headers. It is commonly used for web services that require authentication.\n\nIn this repository\nThe retrieved implementation returns the configured value [1].",
+      "citations": [
+        {
+          "file": "docs/user/authentication.rst",
+          "start_line": 1,
+          "end_line": 60
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "number": 4,
+      "repo_id": "psf/requests",
+      "question": "What exceptions are raised when a request times out?",
+      "expected_file": "src/requests/exceptions.py",
+      "expected_text": "class Timeout",
+      "target_is_indexed": true,
+      "source_hit": true,
+      "noise_count": 0,
+      "uncited_warnings": 0,
+      "status": "supported",
+      "answer_status": "supported",
+      "snippet_leak": false,
+      "answer_length_words": 60,
+      "auto_score": 10,
+      "answer": "General background\nAn exception is an event that occurs during the execution of a program that disrupts the normal flow of the program's instructions. Exceptions can be raised by the program itself or by external events, such as user input errors or network issues.\n\nIn this repository\nThe retrieved implementation raises a `Timeout` exception when a request times out [1].",
+      "citations": [
+        {
+          "file": "src/requests/exceptions.py",
+          "start_line": 82,
+          "end_line": 88
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "number": 5,
+      "repo_id": "psf/requests",
+      "question": "Where is the Session class defined, and what does it do?",
+      "expected_file": "src/requests/sessions.py",
+      "expected_text": "class Session",
+      "target_is_indexed": true,
+      "source_hit": true,
+      "noise_count": 0,
+      "uncited_warnings": 1,
+      "status": "partially_supported",
+      "answer_status": "partially_supported",
+      "snippet_leak": false,
+      "answer_length_words": 65,
+      "auto_score": 9,
+      "answer": "General background\nA class is a blueprint for creating objects that have specific attributes and methods.\n\nIn this repository\nThe Session class is defined in the `requests` module. It is a subclass of `SessionRedirectMixin` and provides methods for making HTTP requests, such as `get`, `put`, and `close`. The Session class also manages cookies and connection pooling, and can be used to persist settings across requests.",
+      "citations": [
+        {
+          "file": "src/requests/sessions.py",
+          "start_line": 908,
+          "end_line": 920
+        },
+        {
+          "file": "src/requests/sessions.py",
+          "start_line": 395,
+          "end_line": 412
+        }
+      ],
+      "warnings": [
+        "Missing inline citation marker: \"The Session class also manages cookies and connection pooling, and can be used to persist settings across requests.\""
+      ]
+    },
+    {
+      "number": 6,
+      "repo_id": "pallets/click",
+      "question": "Where is the Command class defined, and what does it do?",
+      "expected_file": "src/click/core.py",
+      "expected_text": "class Command",
+      "target_is_indexed": true,
+      "source_hit": true,
+      "noise_count": 0,
+      "uncited_warnings": 1,
+      "status": "partially_supported",
+      "answer_status": "partially_supported",
+      "snippet_leak": false,
+      "answer_length_words": 77,
+      "auto_score": 9,
+      "answer": "General background\nA class is a blueprint for creating objects. It defines a set of attributes and methods that the objects created from the class will have.\n\nIn this repository\nThe Command class is defined in the `click` module. It is a base class for all commands in Click applications. The Command class has several attributes and methods, including `name`, `context_settings`, `callback`, `params`, `help`, `epilog`, `short_help`, `add_help_option`, `no_args_is_help`, `hidden`, `deprecated`, `get_command`, `command`, `command_class`, `command_collection`, `test_command_context_class`, and `__future__`.",
+      "citations": [
+        {
+          "file": "src/click/core.py",
+          "start_line": 995,
+          "end_line": 1028
+        }
+      ],
+      "warnings": [
+        "Missing inline citation marker: \"It is a base class for all commands in Click applications.\""
+      ]
+    },
+    {
+      "number": 7,
+      "repo_id": "pallets/click",
+      "question": "How does click handle prompts for user input?",
+      "expected_file": "src/click/termui.py",
+      "expected_text": "def prompt",
+      "target_is_indexed": true,
+      "source_hit": true,
+      "noise_count": 0,
+      "uncited_warnings": 1,
+      "status": "partially_supported",
+      "answer_status": "partially_supported",
+      "snippet_leak": false,
+      "answer_length_words": 129,
+      "auto_score": 9,
+      "answer": "General background\nClick is a Python module that simplifies the creation of command line interfaces. It provides a simple API for defining commands and options, and it supports various features such as option prompting, confirmation prompts, and callback evaluation order.\n\nIn this repository\nClick supports prompts for user input through the `prompt` function, which can be used to ask for valid input according to a type or to ask for confirmation (yes/no). The `prompt` function internally calls either `prompt` or `confirm` as necessary, depending on the context. If a prompt string is provided, Click will ask for user input instead of using the default prompt string. The `prompt` function can also be customized by providing additional arguments such as `default`, `hide_input`, `confirmation_prompt`, `type`, `value_proc`, `prompt_suffix`, `show_default`, `err`, and `show_choices`.",
+      "citations": [
+        {
+          "file": "docs/prompts.md",
+          "start_line": 1,
+          "end_line": 60
+        },
+        {
+          "file": "src/click/termui.py",
+          "start_line": 138,
+          "end_line": 150
+        }
+      ],
+      "warnings": [
+        "Missing inline citation marker: \"If a prompt string is provided, Click will ask for user input instead of using the default prompt string.\""
+      ]
+    },
+    {
+      "number": 8,
+      "repo_id": "pallets/click",
+      "question": "How does click parse command-line options?",
+      "expected_file": "src/click/core.py",
+      "expected_text": "def parse_args",
+      "target_is_indexed": true,
+      "source_hit": false,
+      "noise_count": 1,
+      "uncited_warnings": 0,
+      "status": "supported",
+      "answer_status": "supported",
+      "snippet_leak": false,
+      "answer_length_words": 37,
+      "auto_score": 5,
+      "answer": "General background\nClick is a Python library for creating command-line interfaces. It provides a simple and flexible way to define and parse command-line arguments and options.\n\nIn this repository\nThe retrieved implementation returns the configured value [1].",
+      "citations": [
+        {
+          "file": "docs/click-concepts.md",
+          "start_line": 1,
+          "end_line": 60
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "number": 9,
+      "repo_id": "Spandanmali/DevRoom",
+      "question": "Where is the Monaco editor connected to the Yjs document?",
+      "expected_file": "client/src/components/Editor.jsx",
+      "expected_text": "MonacoBinding",
+      "target_is_indexed": true,
+      "source_hit": false,
+      "noise_count": 0,
+      "uncited_warnings": 1,
+      "status": "partially_supported",
+      "answer_status": "partially_supported",
+      "snippet_leak": false,
+      "answer_length_words": 21,
+      "auto_score": 5,
+      "answer": "General background\nA setting is a configurable value.\n\nIn this repository\nThe retrieved implementation returns the configured value for the setting.",
+      "citations": [],
+      "warnings": [
+        "Missing inline citation marker: \"The retrieved implementation returns the configured value for the setting.\""
+      ]
+    },
+    {
+      "number": 10,
+      "repo_id": "Spandanmali/DevRoom",
+      "question": "How is a new room created, on the server side?",
+      "expected_file": "server/routes/rooms.js",
+      "expected_text": "router.post",
+      "target_is_indexed": true,
+      "source_hit": false,
+      "noise_count": 0,
+      "uncited_warnings": 0,
+      "status": "supported",
+      "answer_status": "supported",
+      "snippet_leak": false,
+      "answer_length_words": 477,
+      "auto_score": 6,
+      "answer": "The provided code snippets are from a React application that appears to be a collaborative code editor with real-time functionality. The application includes features for creating rooms, joining rooms, and collaborating on code in real-time. Here's a summary of the key components and functionalities:\n\n### 1. **Room Creation and Joining**\n- **Room Creation**: The `/api/rooms` endpoint allows users to create a new room by providing a `name` and an optional `language` (defaulting to 'javascript'). The room is stored in the `rooms` table in the Supabase database.\n- **Room Joining**: Users can join a room by navigating to the room's URL, which includes the room ID. The application checks if the user is authenticated and adds them as a participant to the room.\n\n### 2. **Real-Time Collaboration**\n- **Editor Components**: The application uses components like `EditorNavbar`, `LeftPanel`, `CenterPanel`, `RightPanel`, and `Whiteboard` to provide a collaborative editing environment.\n- **Socket Integration**: The `initSocket` function initializes a WebSocket connection to handle real-time updates, such as code changes and user interactions.\n\n### 3. **User Interface**\n- **Navbar and Footer**: The application includes a `Navbar` and `Footer` component for navigation and footer elements.\n- **Page Background**: The `PageBackground` component provides a background for the application.\n\n### 4. **Authentication and Authorization**\n- **AuthMiddleware**: The `AuthMiddleware` component ensures that only authenticated users can access certain routes. It checks the user's session and redirects unauthenticated users to the login page.\n\n### 5. **Room History and Management**\n- **RoomHistory Component**: The `RoomHistory` component displays a list of room history entries, allowing users to view previous room names and dates.\n\n### 6. **Error Handling and Loading States**\n- **LoadingScreen**: The `LoadingScreen` component displays a loading screen while the application initializes or processes requests.\n- **Error Handling**: The application handles errors by returning appropriate HTTP status codes and displaying error messages.\n\n### 7. **Code Snippets**\n- **RoomPage Component**: The `RoomPage` component manages the room's state and provides the main content area for collaborative editing.\n- **Editor Components**: The `EditorNavbar`, `LeftPanel`, `CenterPanel`, `RightPanel`, and `Whiteboard` components handle the editor's layout and functionality.\n- **Socket Integration**: The `initSocket` function initializes a WebSocket connection to handle real-time updates, such as code changes and user interactions.\n\n### 8. **RoomCard Component**\n- **RoomCard Component**: The `RoomCard` component displays a card for each room, showing the room name, language, and other relevant information.\n\n### 9. **API Endpoints**\n- **POST /api/rooms**: Creates a new room with a unique ID and adds the creator as a participant.\n- **GET /api/rooms**: Retrieves a list of rooms.\n- **GET /api/rooms/:id**: Retrieves a specific room by ID.\n\n### 10. **AuthMiddleware Component**\n- **AuthMiddleware Component**: Ensures that only authenticated users can access certain routes by checking the user's session and redirecting unauthenticated users to the login page.\n\nThis application appears to be a robust collaborative code editor with real-time functionality, using Supabase for database management and WebSocket for real-time communication.",
+      "citations": [],
+      "warnings": []
+    }
+  ],
+  "averages": {
+    "source_hit": 0.4,
+    "noise_count": 0.2,
+    "uncited_warnings": 0.5,
+    "snippet_leak": 0,
+    "answer_length_words": 104.4,
+    "auto_score": 6.9
+  }
+}

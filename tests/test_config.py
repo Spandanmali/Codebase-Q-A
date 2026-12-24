@@ -18,6 +18,11 @@ def test_defaults_are_local_and_project_relative(
     monkeypatch.delenv("CHUNK_MAX_LINES", raising=False)
     monkeypatch.delenv("CHUNK_MAX_TOKENS", raising=False)
     monkeypatch.delenv("OFF_TOPIC_DISTANCE", raising=False)
+    monkeypatch.delenv("CONTEXT_MIN_CHUNK_LINES", raising=False)
+    monkeypatch.delenv("SOURCE_PREFERENCE", raising=False)
+    monkeypatch.delenv("ANSWER_CONSTRAINTS", raising=False)
+    monkeypatch.delenv("NORMALIZE_SNIPPET_CITATIONS", raising=False)
+    monkeypatch.delenv("REQUIRE_VALIDATED_CITATIONS", raising=False)
     settings = load_settings(tmp_path / "missing.env")
 
     assert settings.embedding_model == "nomic-embed-text"
@@ -27,6 +32,7 @@ def test_defaults_are_local_and_project_relative(
     assert settings.include_file_header_chunk is True
     assert settings.generation_temperature == 0.0
     assert settings.generation_seed == 42
+    assert settings.generation_timeout_seconds == 180
     assert settings.retrieval_candidates == 40
     assert settings.rerank_pool == 40
     assert settings.retrieval_top_k == 8
@@ -35,7 +41,40 @@ def test_defaults_are_local_and_project_relative(
     assert settings.chunk_max_lines == 45
     assert settings.chunk_max_tokens == 400
     assert settings.off_topic_distance == 0.50
+    assert settings.context_min_chunk_lines == 4
+    assert settings.source_preference is True
+    assert settings.answer_constraints is True
+    assert settings.normalize_snippet_citations is True
+    assert settings.require_validated_citations is True
     assert settings.data_dir.name == "data"
+
+
+def test_generation_timeout_is_loaded_from_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GENERATION_TIMEOUT_SECONDS", "420")
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.generation_timeout_seconds == 420
+
+
+def test_answer_context_flags_are_loaded_from_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CONTEXT_MIN_CHUNK_LINES", "6")
+    monkeypatch.setenv("SOURCE_PREFERENCE", "false")
+    monkeypatch.setenv("ANSWER_CONSTRAINTS", "false")
+    monkeypatch.setenv("NORMALIZE_SNIPPET_CITATIONS", "false")
+    monkeypatch.setenv("REQUIRE_VALIDATED_CITATIONS", "false")
+
+    settings = load_settings(tmp_path / "missing.env")
+
+    assert settings.context_min_chunk_lines == 6
+    assert settings.source_preference is False
+    assert settings.answer_constraints is False
+    assert settings.normalize_snippet_citations is False
+    assert settings.require_validated_citations is False
 
 
 def test_include_file_header_chunk_defaults_to_true(

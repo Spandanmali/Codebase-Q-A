@@ -86,6 +86,7 @@ class Settings:
     include_file_header_chunk: bool = True
     generation_temperature: float = 0.0
     generation_seed: int = 42
+    generation_timeout_seconds: int = 180
     retrieval_candidates: int = 40
     rerank_pool: int = 40
     retrieval_top_k: int = 8
@@ -94,6 +95,11 @@ class Settings:
     off_topic_distance: float = 0.50
     chunk_max_lines: int = 45
     chunk_max_tokens: int = 400
+    context_min_chunk_lines: int = 4
+    source_preference: bool = True
+    answer_constraints: bool = True
+    normalize_snippet_citations: bool = True
+    require_validated_citations: bool = True
 
 
 def load_settings(dotenv_path: Path | None = None) -> Settings:
@@ -143,6 +149,9 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         ),
         generation_temperature=_float(values, "GENERATION_TEMPERATURE", 0.0),
         generation_seed=_integer(values, "GENERATION_SEED", 42),
+        generation_timeout_seconds=_integer(
+            values, "GENERATION_TIMEOUT_SECONDS", 180
+        ),
         retrieval_candidates=_integer(values, "RETRIEVAL_CANDIDATES", 40),
         rerank_pool=_integer(values, "RERANK_POOL", 40),
         retrieval_top_k=_integer(values, "RETRIEVAL_TOP_K", 8),
@@ -151,6 +160,15 @@ def load_settings(dotenv_path: Path | None = None) -> Settings:
         off_topic_distance=_float(values, "OFF_TOPIC_DISTANCE", 0.50),
         chunk_max_lines=_integer(values, "CHUNK_MAX_LINES", 45),
         chunk_max_tokens=_integer(values, "CHUNK_MAX_TOKENS", 400),
+        context_min_chunk_lines=_integer(values, "CONTEXT_MIN_CHUNK_LINES", 4),
+        source_preference=_boolean(values, "SOURCE_PREFERENCE", True),
+        answer_constraints=_boolean(values, "ANSWER_CONSTRAINTS", True),
+        normalize_snippet_citations=_boolean(
+            values, "NORMALIZE_SNIPPET_CITATIONS", True
+        ),
+        require_validated_citations=_boolean(
+            values, "REQUIRE_VALIDATED_CITATIONS", True
+        ),
     )
     if settings.chunk_overlap >= settings.chunk_size:
         raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")

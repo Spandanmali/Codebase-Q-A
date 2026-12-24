@@ -487,7 +487,7 @@ def test_overview_plain_prose_auto_attaches_citations(monkeypatch) -> None:
         {
             "id": "readme",
             "document": "A collaborative editor built with React and Vite.",
-            "metadata": {"file_path": "README.md", "start_line": 1, "end_line": 2},
+            "metadata": {"file_path": "README.md", "start_line": 1, "end_line": 4},
         },
         {
             "id": "package",

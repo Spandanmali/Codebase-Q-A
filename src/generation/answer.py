@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -16,7 +17,9 @@ try:
     from generation.prompt import (
         build_prompt,
         deduplicate_overlapping_chunks,
+        normalize_snippet_citations,
         parse_response_or_fallback,
+        question_code_tokens,
     )
     from retrieval.bm25 import BM25Index
     from retrieval.pipeline import RetrievalPipeline
@@ -25,7 +28,13 @@ except ModuleNotFoundError:
     from ..retrieval.bm25 import BM25Index
     from ..retrieval.pipeline import RetrievalPipeline
     from ..retrieval.rerank import Reranker
-    from .prompt import build_prompt, deduplicate_overlapping_chunks, parse_response_or_fallback
+    from .prompt import (
+        build_prompt,
+        deduplicate_overlapping_chunks,
+        normalize_snippet_citations,
+        parse_response_or_fallback,
+        question_code_tokens,
+    )
 
 try:
     from indexing.embedder import Embedder
@@ -59,6 +68,9 @@ class _RepositoryVectorStore:
 
 
 _PROMPT_CONTEXT_TOKEN_BUDGET = 4096
+_SOURCE_PREFERENCE_QUESTION_EXEMPTION = re.compile(
+    r"\b(?:test|tests|docs|documentation|readme|changelog)\b", re.IGNORECASE
+)
 _CODE_FILE_SUFFIXES = {
     ".py",
     ".js",
@@ -98,6 +110,7 @@ _CODE_FILE_SUFFIXES = {
     ".svelte",
     ".gradle",
 }
+_DOCUMENT_SUFFIXES = {".md", ".mdx", ".rst", ".txt", ".adoc"}
 
 
 def trace_chunk_locations(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -208,6 +221,81 @@ def _fit_context_token_budget(
         selected.append(chunk)
         total_tokens += tokens
     return selected
+
+
+def _chunk_line_count(chunk: dict[str, Any]) -> int:
+    metadata = chunk.get("metadata")
+    if isinstance(metadata, dict):
+        start = metadata.get("start_line")
+        end = metadata.get("end_line")
+        if isinstance(start, int) and isinstance(end, int):
+            return max(0, end - start + 1)
+    document = chunk.get("document")
+    return len(document.splitlines()) if isinstance(document, str) else 0
+
+
+def _filter_short_context_chunks(
+    chunks: list[dict[str, Any]],
+    question: str,
+    min_lines: int,
+    retrieved_ranks: dict[Any, int] | None = None,
+) -> list[dict[str, Any]]:
+    if min_lines <= 0:
+        return chunks
+    code_tokens = [token.casefold() for token in question_code_tokens(question)]
+    return [
+        chunk
+        for current_rank, chunk in enumerate(chunks, start=1)
+        if (
+            retrieved_ranks.get(chunk.get("id"), current_rank)
+            if retrieved_ranks is not None
+            else current_rank
+        ) <= 3
+        or _chunk_line_count(chunk) >= min_lines
+        or any(
+            token in str(chunk.get("document") or "").casefold()
+            for token in code_tokens
+        )
+    ]
+
+
+def _is_test_or_documentation_chunk(chunk: dict[str, Any]) -> bool:
+    metadata = chunk.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    file_path = str(metadata.get("file_path") or "").replace("\\", "/")
+    parts = [part.casefold() for part in PurePosixPath(file_path).parts]
+    basename = parts[-1] if parts else ""
+    return (
+        bool(set(parts[:-1]) & {"test", "tests", "docs", "doc", "documentation"})
+        or basename.startswith(("test_", "test-", "test.", "readme", "changelog"))
+        or re.search(r"(?:[._-](?:test|spec))\.[^.]+$", basename) is not None
+        or Path(basename).suffix.lower() in _DOCUMENT_SUFFIXES
+    )
+
+
+def _prefer_source_context(
+    chunks: list[dict[str, Any]], question: str, enabled: bool
+) -> list[dict[str, Any]]:
+    if (
+        not enabled
+        or _SOURCE_PREFERENCE_QUESTION_EXEMPTION.search(question)
+    ):
+        return chunks
+
+    source_chunks: list[dict[str, Any]] = []
+    other_chunks: list[dict[str, Any]] = []
+    test_and_doc_chunks: list[dict[str, Any]] = []
+    for chunk in chunks:
+        metadata = chunk.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        file_path = str(metadata.get("file_path") or "").replace("\\", "/")
+        if _is_test_or_documentation_chunk(chunk):
+            test_and_doc_chunks.append(chunk)
+        elif Path(file_path).suffix.lower() in _CODE_FILE_SUFFIXES:
+            source_chunks.append(chunk)
+        else:
+            other_chunks.append(chunk)
+    return source_chunks + other_chunks + test_and_doc_chunks[:2]
 
 
 def _ollama_chat_request(
@@ -525,6 +613,10 @@ def answer(
             "warnings": warnings,
         }, []
 
+    retrieved_ranks = {
+        chunk.get("id"): rank
+        for rank, chunk in enumerate(chunks, start=1)
+    }
     chunks = deduplicate_overlapping_chunks(chunks)
     if debug_trace is not None:
         debug_trace["retrieved_chunks_after_dedup"] = trace_chunk_locations(chunks)
@@ -537,6 +629,17 @@ def answer(
 
     if settings.include_file_header_chunk and not overview:
         chunks.extend(_file_header_chunks(chunks, store, commit))
+    chunks = _filter_short_context_chunks(
+        chunks,
+        question,
+        getattr(settings, "context_min_chunk_lines", 4),
+        retrieved_ranks,
+    )
+    chunks = _prefer_source_context(
+        chunks,
+        question,
+        getattr(settings, "source_preference", True),
+    )
     chunks = _fit_context_token_budget(chunks)
     if not chunks:
         return {
@@ -545,7 +648,12 @@ def answer(
             "warnings": warnings,
         }, []
 
-    prompt = build_prompt(question, chunks, overview=overview)
+    prompt = build_prompt(
+        question,
+        chunks,
+        overview=overview,
+        answer_constraints=getattr(settings, "answer_constraints", True),
+    )
     if debug_trace is not None:
         debug_trace["final_prompt_chunks"] = trace_chunk_locations(chunks)
         debug_trace["prompt_text"] = prompt
@@ -560,18 +668,28 @@ def answer(
             "seed": settings.generation_seed,
         },
     }
-    response = _ollama_chat_request("http://127.0.0.1:11434", payload, 180.0)
+    response = _ollama_chat_request(
+        "http://127.0.0.1:11434",
+        payload,
+        float(getattr(settings, "generation_timeout_seconds", 180)),
+    )
     message = response.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, str) or not content.strip():
         raise AnswerError("Ollama chat response did not contain message content.")
     if debug_trace is not None:
         debug_trace["raw_model_output"] = content
+    if getattr(settings, "normalize_snippet_citations", True):
+        content = normalize_snippet_citations(content)
     parsed = parse_response_or_fallback(
         content,
         chunks,
         overview=overview,
         trace=debug_trace,
+        min_chunk_lines=getattr(settings, "context_min_chunk_lines", 4),
+        require_validated_citations=getattr(
+            settings, "require_validated_citations", True
+        ),
     )
     parsed["warnings"] = warnings + parsed.get("warnings", [])
     if debug_trace is not None:

@@ -112,7 +112,7 @@ The API also returns a per-citation `valid` or `invalid_file` label. In the live
 
 ## How it works
 
-- **Chunking:** indexing uses AST-aware chunking for Python; other discovered files use fixed line windows in AST mode, and Python parser failures fall back to fixed chunking. Python functions and methods within both `CHUNK_MAX_LINES` (45 by default) and `CHUNK_MAX_TOKENS` (400 estimated as characters / 4) remain whole; longer functions are split into parts at statement boundaries where possible. Each split part includes a full-path context header in indexed text, counted toward the token limit and excluded from displayed citation code; citation line ranges continue to refer to source lines. Changing either chunk setting requires rebuilding existing indexes.
+- **Chunking:** indexing uses AST-aware chunking for Python, JavaScript and TypeScript; other discovered files use fixed line windows in AST mode, and parser failures fall back to fixed chunking. Python functions and methods within both `CHUNK_MAX_LINES` (45 by default) and `CHUNK_MAX_TOKENS` (400 estimated as characters / 4) remain whole; longer functions are split into parts at statement boundaries where possible. JavaScript and TypeScript function-level chunks use the same limits and source-line metadata. Split parts include a full-path context header in indexed text, counted toward the token limit and excluded from displayed citation code. Changing either chunk setting requires rebuilding existing indexes.
 - **Retrieval:** vector search uses ChromaDB; BM25 indexes chunk text separately. Hybrid mode fuses vector and BM25 result rankings. Hybrid + rerank adds a local sentence-transformers CrossEncoder after retrieval.
 - **Graph expansion:** `graph.build.build_graph` is used by the separate CLI `graph-stats` flow. Although the answer pipeline accepts a graph-expansion flag, it currently only logs that stage and does not expand results.
 - **Citation resolution:** the prompt numbers context chunks; the answer parser checks model markers against those chunks, and the API resolves each marker to that retrieved chunk's file and line range.
@@ -120,7 +120,7 @@ The API also returns a per-citation `valid` or `invalid_file` label. In the live
 
 ## Supported files and languages
 
-File discovery recognizes these labels/extensions: Python, JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, C, C++, C#, PHP, Ruby, Swift, Dart, shell, SQL, HTML, CSS, SCSS, Less, Vue, Svelte, Markdown, reStructuredText, plain text, JSON, YAML, TOML, XML, Gradle, properties, INI, CFG, `.env.example`, Dockerfile, and Makefile. Discovery also skips ignored, generated, secret-named, binary, oversized, and otherwise unsafe files. AST-aware chunking is specifically for Python; recognizing a file type does not mean every language has syntax-aware parsing.
+File discovery recognizes these labels/extensions: Python, JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, C, C++, C#, PHP, Ruby, Swift, Dart, shell, SQL, HTML, CSS, SCSS, Less, Vue, Svelte, Markdown, reStructuredText, plain text, JSON, YAML, TOML, XML, Gradle, properties, INI, CFG, `.env.example`, Dockerfile, and Makefile. Discovery also skips ignored, generated, secret-named, binary, oversized, and otherwise unsafe files. AST-aware chunking covers Python, JavaScript and TypeScript; other discovered languages use fixed windows.
 
 ## Debugging traces
 
@@ -152,7 +152,7 @@ This is a small, self-scored sample, not a benchmark. There are no automated ans
 - A small local model can state false details while producing citations that pass the parser's structural checks.
 - `supported` means the parser found no missing-citation warnings. The `/ask` route does not verify that cited files exist, that line ranges are in bounds, or that every sentence is true. Its citation file label only checks for a non-absolute path.
 - Only two repositories have been manually tested; the sample is small and self-scored, not a benchmark.
-- Code-aware analysis is limited to Python and JavaScript/TypeScript; AST-aware chunking is Python-only. Other discovered file types can still be indexed as text with fixed-window chunking.
+- Code-aware analysis and AST-aware chunking cover Python and JavaScript/TypeScript; other discovered file types can still be indexed as text with fixed-window chunking.
 - The UI/API indexing flow is for public GitHub repositories and has no private-repository authentication. The CLI separately supports local paths with `--local`.
 - Large repositories can take a long time to clone, chunk, and embed. Cloning is limited by the configured size limit (200 MiB by default); discovery also limits individual files to 500 KiB and repositories to 5,000 indexable files.
 - Graph expansion is not implemented as a retrieval stage. The graph mode currently returns the same results as hybrid + rerank.
@@ -161,7 +161,7 @@ This is a small, self-scored sample, not a benchmark. There are no automated ans
 
 - `src/app/` - FastAPI backend, Streamlit UI, and CLI entry points.
 - `src/ingestion/` - GitHub URL validation, cloning, and safe file discovery.
-- `src/chunking/` - AST-aware Python and fixed-window chunking, plus chunk metadata.
+- `src/chunking/` - AST-aware Python, JavaScript and TypeScript chunking, fixed-window fallback, and chunk metadata.
 - `src/indexing/` - Ollama embeddings, ChromaDB storage, and repository indexing pipeline.
 - `src/retrieval/` - BM25, hybrid retrieval, reranking, and graph-expansion helpers.
 - `src/graph/` - Code graph construction and source relationship extraction.

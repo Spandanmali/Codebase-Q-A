@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from src.chunking.ast_chunker import chunk_file, chunk_python
+from src.chunking.ast_chunker import (
+    _merge_short_adjacent_chunks,
+    chunk_file,
+    chunk_javascript,
+    chunk_python,
+)
 from src.chunking.fixed import chunk_fixed
 from src.chunking.models import Chunk
 from src.app.api import _retrieved_chunk
@@ -16,19 +21,19 @@ import sys
 from pathlib import Path
 from chunking import chunk_file
 
-path = Path(sys.argv[1])
-chunks = chunk_file(path, path.read_text(encoding="utf-8"))
-assert chunks
+for path in map(Path, sys.argv[1:]):
+    chunks = chunk_file(path, path.read_text(encoding="utf-8"))
+    assert chunks
 """
 
 
-def _run_chunk_file_in_subprocess(file_path: Path) -> subprocess.CompletedProcess[str]:
+def _run_chunk_file_in_subprocess(*file_paths: Path) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
         filter(None, (str(REPO_ROOT / "src"), environment.get("PYTHONPATH")))
     )
     return subprocess.run(
-        [sys.executable, "-c", CHUNK_FILE_SCRIPT, str(file_path)],
+        [sys.executable, "-c", CHUNK_FILE_SCRIPT, *(str(path) for path in file_paths)],
         cwd=REPO_ROOT,
         env=environment,
         capture_output=True,
@@ -421,6 +426,264 @@ def test_chunk_file_uses_fixed_chunking_for_documents() -> None:
 
     assert len(chunks) == 1
     assert chunks[0].chunker == "fixed"
+
+
+def test_chunk_javascript_functions_exports_classes_and_module_assignments() -> None:
+    content = '''import React from "react";
+
+export const load = async (id) => {
+  return id;
+};
+
+async function refresh() {
+  return load("current");
+}
+
+function Card() {
+  return <div />;
+}
+
+export default function App() {
+  return <Card />;
+}
+
+class Service {
+  constructor(value) {
+    this.value = value;
+  }
+
+  run() {
+    return this.value;
+  }
+
+  stop() {
+    return true;
+  }
+}
+
+module.exports = function createService() {
+  return new Service(1);
+};
+exports.refresh = async function () {
+  return refresh();
+};
+'''
+    chunks = chunk_javascript("src/sample.jsx", content)
+
+    assert all(chunk.chunker == "ast" for chunk in chunks)
+    assert {chunk.symbol_name for chunk in chunks if chunk.symbol_name} >= {
+        "load",
+        "refresh",
+        "Card",
+        "App",
+        "Service",
+        "run",
+        "stop",
+        "module.exports",
+        "exports.refresh",
+    }
+    assert next(chunk for chunk in chunks if chunk.symbol_name == "load").symbol_type == "function"
+    assert next(chunk for chunk in chunks if chunk.symbol_name == "Card").language == "javascript"
+    method = next(chunk for chunk in chunks if chunk.symbol_name == "run")
+    assert method.symbol_type == "method"
+    assert method.parent_class == "Service"
+    assert method.context_header == "# src/sample.jsx :: Service.run"
+    assert all(
+        chunk.end_line - chunk.start_line + 1 <= 45
+        and len(chunk.text) / 4 <= 400
+        for chunk in chunks
+    )
+    assert "constructor(value)" in next(
+        chunk for chunk in chunks if chunk.symbol_name == "Service"
+    ).text
+    assert any("async function refresh()" in chunk.text for chunk in chunks)
+
+
+def test_chunk_javascript_groups_top_level_module_header_statements() -> None:
+    content = "".join(
+        f"const dependency_{number} = require('dependency-{number}');\n"
+        for number in range(13)
+    ) + "class Service {\n  run() {}\n}\n"
+
+    chunks = chunk_javascript("command.js", content)
+    header_chunks = [chunk for chunk in chunks if chunk.symbol_type == "module"]
+
+    assert len(header_chunks) == 1
+    assert (header_chunks[0].start_line, header_chunks[0].end_line) == (1, 13)
+    assert header_chunks[0].text == "".join(content.splitlines(keepends=True)[:13])
+
+
+def test_chunk_javascript_attaches_jsdoc_to_functions_and_methods() -> None:
+    content = '''/**
+ * Public operation.
+ */
+function operation() {
+  return true;
+}
+
+class Service {
+  /**
+   * Executes a method.
+   */
+  execute() {
+    return operation();
+  }
+}
+'''
+
+    chunks = chunk_javascript("documented.js", content)
+    function = next(chunk for chunk in chunks if chunk.symbol_name == "operation")
+    method = next(chunk for chunk in chunks if chunk.symbol_name == "execute")
+
+    assert function.start_line == 1
+    assert "/**\n * Public operation.\n */" in function.text
+    assert method.start_line == 9
+    assert "/**\n   * Executes a method.\n   */" in method.text
+
+
+def test_merge_adjacent_two_line_module_chunks() -> None:
+    first = Chunk(
+        id="ast:sample.js:module:anonymous:1-2",
+        file_path="sample.js",
+        start_line=1,
+        end_line=2,
+        text="const first = 1;\nconst second = 2;\n",
+        language="javascript",
+        chunker="ast",
+        symbol_type="module",
+    )
+    second = Chunk(
+        id="ast:sample.js:module:anonymous:3-4",
+        file_path="sample.js",
+        start_line=3,
+        end_line=4,
+        text="const third = 3;\nconst fourth = 4;\n",
+        language="javascript",
+        chunker="ast",
+        symbol_type="module",
+    )
+
+    merged = _merge_short_adjacent_chunks([first, second], 45, 400)
+
+    assert len(merged) == 1
+    assert (merged[0].start_line, merged[0].end_line) == (1, 4)
+    assert merged[0].text == first.text + second.text
+
+
+def test_chunk_javascript_splits_150_line_function_with_headers_and_real_lines() -> None:
+    content = "function large() {\n" + "".join(
+        f"  const value_{number:03d} = {number};\n" for number in range(148)
+    ) + "}\n"
+    source_lines = content.splitlines(keepends=True)
+
+    chunks = chunk_javascript(
+        "src/large.js",
+        content,
+        chunk_max_lines=45,
+        chunk_max_tokens=400,
+    )
+    function_chunks = [chunk for chunk in chunks if chunk.symbol_name == "large"]
+
+    assert len(source_lines) == 150
+    assert len(function_chunks) > 1
+    assert len({chunk.id for chunk in function_chunks}) == len(function_chunks)
+    for index, chunk in enumerate(function_chunks, start=1):
+        assert chunk.context_header == (
+            f"# src/large.js :: large (part {index} of {len(function_chunks)})"
+        )
+        assert chunk.text.startswith(f"{chunk.context_header}\n")
+        assert chunk.text.removeprefix(f"{chunk.context_header}\n") == "".join(
+            source_lines[chunk.start_line - 1 : chunk.end_line]
+        )
+        assert chunk.end_line - chunk.start_line + 1 <= 45
+        assert len(chunk.text) / 4 <= 400
+    assert "".join(
+        chunk.text.removeprefix(f"{chunk.context_header}\n")
+        for chunk in function_chunks
+    ) == content
+
+
+def test_chunk_javascript_covers_every_source_line_once() -> None:
+    content = '''import { helper } from "./helper.js";
+
+const value = 1;
+
+export function first() {
+  return helper(value);
+}
+
+class Service {
+  constructor() {}
+  run() {
+    return value;
+  }
+}
+
+const after = true;
+'''
+    chunks = chunk_javascript("coverage.js", content)
+    line_coverage = [
+        line
+        for chunk in chunks
+        for line in range(chunk.start_line, chunk.end_line + 1)
+    ]
+
+    assert sorted(line_coverage) == list(range(1, len(content.splitlines()) + 1))
+    assert len(line_coverage) == len(set(line_coverage))
+
+
+def test_chunk_javascript_syntax_errors_fall_back_to_fixed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        chunks = chunk_javascript("broken.js", "function broken( {\n")
+
+    assert chunks
+    assert all(chunk.chunker == "fixed" for chunk in chunks)
+    assert "Could not parse JavaScript/TypeScript file" in caplog.text
+
+
+def test_chunk_file_on_sample_javascript_fixture_in_subprocess() -> None:
+    fixture_root = Path(__file__).parent / "fixtures" / "sample_js_repo"
+    files = sorted(
+        path
+        for path in fixture_root.rglob("*")
+        if path.suffix.lower() in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
+    )
+
+    for path in files:
+        chunks = chunk_file(path, path.read_text(encoding="utf-8"))
+        expected_chunker = "fixed" if path.name == "broken.js" else "ast"
+        assert all(chunk.chunker == expected_chunker for chunk in chunks)
+        if expected_chunker == "ast":
+            expected_language = (
+                "typescript" if path.suffix.lower() in {".ts", ".tsx"} else "javascript"
+            )
+            assert all(chunk.language == expected_language for chunk in chunks)
+
+    result = _run_chunk_file_in_subprocess(*files)
+
+    assert result.returncode == 0, (
+        f"subprocess exited {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+
+
+def test_chunk_file_on_large_javascript_in_subprocess(tmp_path: Path) -> None:
+    file_path = tmp_path / "large.js"
+    file_path.write_text(
+        "function large() {\n"
+        + "".join(f"  const value_{number} = {number};\n" for number in range(5000))
+        + "}\n",
+        encoding="utf-8",
+    )
+
+    result = _run_chunk_file_in_subprocess(file_path)
+
+    assert result.returncode == 0, (
+        f"subprocess exited {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
 
 
 def test_chunk_file_with_decorated_methods_and_nested_functions_in_subprocess() -> None:

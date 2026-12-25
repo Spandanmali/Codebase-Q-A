@@ -17,7 +17,7 @@ except ModuleNotFoundError:
     from ..chunking.models import Chunk
 
 
-INDEX_VERSION = 3
+INDEX_VERSION = 5
 
 
 class VectorStore:

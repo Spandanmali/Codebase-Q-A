@@ -47,7 +47,7 @@ flowchart TD
     INDEX --> CLONE["ingestion.clone.clone_repo"]
     CLONE --> DISCOVER["ingestion.discover.discover_files"]
     DISCOVER --> CHUNK{"chunker"}
-    CHUNK -->|ast| AST["chunking.ast_chunker.chunk_file / chunk_python"]
+    CHUNK -->|ast| AST["chunking.ast_chunker.chunk_file / chunk_python / chunk_javascript"]
     CHUNK -->|fixed| FIXED["chunking.fixed.chunk_fixed"]
     AST --> TEXT["chunking.context.build_embedding_text"]
     FIXED --> TEXT
@@ -164,22 +164,21 @@ Python function or class together instead of cutting it at an arbitrary line.
 #### How it works in this project
 
 In AST mode, `chunking.ast_chunker.chunk_file` routes `.py` files to
-`chunk_python`, which uses Tree-sitter Python. It retains decorated definitions,
-tracks functions, classes and methods, and fills gaps with module/class-body
-chunks. Large symbols are split at statement boundaries where possible, using
-an approximate `len(text) / 4 <= 512` limit. Empty, invalid, or unusable Python
-falls back to `chunk_fixed`. `chunking.fixed.chunk_fixed` uses 60-line windows
-with 10 overlapping lines by default. In `index_repo`, AST mode uses
-`chunk_file` (AST for Python, fixed for other extensions); fixed mode uses
-`chunk_fixed` for every file.
+`chunk_python`, which uses Tree-sitter Python, and JavaScript/TypeScript files
+to `chunk_javascript`, which reuses the graph parser's JavaScript, TypeScript,
+and TSX grammars. The AST chunkers retain top-level definitions and fill gaps
+with module/class-body chunks; JavaScript and TypeScript functions and methods
+are split using the configured `CHUNK_MAX_LINES` and `CHUNK_MAX_TOKENS` limits.
+Parser failures fall back to `chunk_fixed`. Other extensions use fixed windows
+even in AST mode. `chunking.fixed.chunk_fixed` uses 60-line windows with 10
+overlapping lines by default. Fixed mode uses `chunk_fixed` for every file.
 
 #### Alternatives we did not use and the trade-off
 
-Pure fixed windows are not used for valid Python in AST mode, though they are
-available in fixed mode and as a fallback. Fixed windows are simpler and work
-without parsing, but can divide a definition; AST chunking preserves structure
-but depends on parser support and can fall back. Whether the exact 512
-approximation was benchmarked is **NOT VERIFIED**.
+Pure fixed windows are not used for valid Python, JavaScript, or TypeScript in
+AST mode, though they are available in fixed mode and as a fallback. Fixed
+windows are simpler and work without parsing, but can divide a definition; AST
+chunking preserves structure but depends on parser support and can fall back.
 
 #### What can go wrong
 
@@ -191,11 +190,10 @@ coverage, overlapping fixed windows, and splitting large symbols.
 
 #### How I would explain it in an interview (3 sentences)
 
-I have two chunking modes: Tree-sitter-based structure for Python, and
-overlapping line windows for other files or explicit fixed mode. The Python
-chunker keeps decorators and definitions together when it can. Its large-chunk
-limit is hard-coded and approximate, so the config chunk-size values do not
-currently tune it.
+I have two chunking modes: Tree-sitter-based structure for Python,
+JavaScript and TypeScript, and overlapping line windows for other files or
+explicit fixed mode. AST chunking keeps definitions together when it can and
+falls back to windows when parsing fails.
 
 > **Explain it simply:** It is like dividing a book by chapters when chapter marks are available, and by page ranges otherwise. In `tests/fixtures/sample_repo/login.py`, AST mode can preserve the `login` function as a unit.
 
@@ -867,7 +865,7 @@ conscious comparison with alternatives is **NOT VERIFIED**.
 | Decision | Options | What we chose | Why | Evidence in the code or tests (or "no measurement yet") |
 |---|---|---|---|---|
 | Repository input | GitHub URL, local path, other Git hosts | HTTPS GitHub URL in API; opt-in local path in CLI | Limits accepted URL shape; local paths support fixtures/dev | `ingestion/clone.py`, `app/api.py`, `app/cli.py`, `test_clone.py`, `test_api.py` |
-| Chunk boundaries | Syntax-aware, fixed lines | AST for Python in AST mode; fixed windows otherwise/fallback | Preserves Python structure when parse succeeds | `chunking/ast_chunker.py`, `chunking/fixed.py`, `test_chunking.py` |
+| Chunk boundaries | Syntax-aware, fixed lines | AST for Python, JavaScript and TypeScript in AST mode; fixed windows otherwise/fallback | Preserves supported language structure when parsing succeeds | `chunking/ast_chunker.py`, `chunking/fixed.py`, `test_chunking.py` |
 | Vector persistence | Local, hosted, relational vector store | Persistent local ChromaDB | Stores vectors and source metadata on disk | `indexing/store.py`, `test_store.py` |
 | Lexical matching | Exact match, BM25, none | BM25 index alongside Chroma | Supports identifiers and file/path terms | `retrieval/bm25.py`, `test_bm25.py` |
 | Rank fusion | Vector-only, weighted scores, rank fusion | RRF in the separate hybrid pipeline | Adds vector and BM25 rankings without combining raw scores | `retrieval/hybrid.py`, `test_hybrid.py`; no measured improvement in saved results |
@@ -1004,7 +1002,7 @@ Use the qualified wording below; each point is verifiable in the named file.
    `index_repo` clones or reads a repository, calls `discover_files`, chunks and embeds files, stores chunks in ChromaDB, and builds BM25 JSON. It marks the collection complete only after both storage steps finish; an index is accepted only when its collection marker and BM25 file both exist. Incomplete collections are replaced on the next indexing attempt.
 
 3. **Why AST chunking?**
-   `chunk_python` uses Tree-sitter boundaries for Python definitions and class sections. Parse failures fall back to fixed chunks, so syntax structure is not always retained.
+   `chunk_python` and `chunk_javascript` use Tree-sitter boundaries for Python, JavaScript and TypeScript definitions. Parse failures fall back to fixed chunks, so syntax structure is not always retained.
 
 4. **How is fixed chunking configured?**
    `chunk_fixed` defaults to 60 lines with 10 lines of overlap. `CHUNK_SIZE` and `CHUNK_OVERLAP` in `config.py` are not currently passed into it.

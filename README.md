@@ -33,7 +33,14 @@ The answer is based on retrieved code chunks. It also shows the file and line ra
 
 ## Screenshot
 
-`docs/screenshot.png` (to be added)
+
+![Home page](docs/images/image1.png)
+![Indexing Process](docs/images/image3.png)
+![Retrieval Mode](docs/images/image2.png)
+![Indexing Completed](docs/images/image4.png)
+![Generating Answer](docs/images/image5.png)
+![Answer Generated](docs/images/image6.png)
+
 
 ## How it works
 

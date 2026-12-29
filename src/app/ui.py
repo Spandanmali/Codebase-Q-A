@@ -290,7 +290,7 @@ def main() -> None:
                 st.error(str(error))
 
         if st.session_state.repo_id:
-            st.success(f"Ready: `{st.session_state.repo_id}`")
+            st.success(f"Repository indexed")
 
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
